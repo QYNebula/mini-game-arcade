@@ -321,10 +321,17 @@ function renderIdentity(match) {
     groups.get(item.target).push(item);
   }
   for (const [target, group] of groups) {
-    const name = match.seats[target - 1].name;
-    cards.push(card("证据 · " + target + "号" + (group.length > 1 ? " ×" + group.length : ""),
-      self.suspended ? "暂停使用" : name, "evidence" + (self.suspended ? " inactive" : ""),
-      target + "号 " + name + " · " + group.map((item) => "第" + item.day + "天 " + item.source).join("、")));
+    const { name, status } = match.seats[target - 1];
+    const expired = status !== "active";
+    const paused = self.suspended && !expired;
+    const evidence = card("证据 · " + target + "号" + (group.length > 1 ? " ×" + group.length : ""),
+      paused ? "暂停使用" : name, paused ? "evidence inactive" : "evidence",
+      target + "号 " + name + " · " + group.map((item) => "第" + item.day + "天 " + item.source).join("、"));
+    if (expired) {
+      evidence.classList.add("expired");
+      evidence.append(element("span", "card-status", "已失效 · 目标已" + statusLabels[status]));
+    }
+    cards.push(evidence);
   }
   if (self.role === "judge" && !self.used && self.alive) cards.push(card("保护伞", "夜间安置", "umbrella", role.detail));
   if (!cards.length) cards.push(element("p", "muted", "判定区为空"));

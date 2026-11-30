@@ -141,6 +141,8 @@ body[data-phase="prelude"] .table-panel, body[data-phase="night"] .table-panel {
 .card strong { font-size: .95rem; }
 .card span { white-space: normal; overflow-wrap: anywhere; }
 .card.evidence { background: #ede3d5; color: #2c3438; border-color: #c1ac93; }
+.card.evidence.expired { background: #343b40; color: #e0e3e5; border-color: #717b82; }
+.card-status { justify-self: stretch; padding-top: 3px; border-top: 1px solid #717b82; font-size: .75rem; }
 .card.illegal { background: #5a302e; color: #ffe4df; border-color: #ac695d; }
 .card.umbrella { background: #273e45; color: #e2f1f5; border-color: #7d9ca5; }
 .card.inactive { opacity: .7; }
