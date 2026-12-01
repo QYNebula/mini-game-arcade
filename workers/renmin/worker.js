@@ -679,8 +679,8 @@ export class RenminRoom extends DurableObject {
     const stale = source === "model" && job.revision !== undefined && job.revision !== decisionRevision(context);
     const actionRetry = (job.purpose !== "speech" || context.round) &&
       ["model_truncated", "bad_model_json", "invalid_action", "invalid_tactical_choice"].includes(review?.reason);
-    const speechRetry = job.purpose === "speech" && (review?.reason === "first_night_not_completed" ||
-      ["unverified_public_reference", "inactive_speech_target"].includes(review?.reason));
+    const speechRetry = job.purpose === "speech" && ["first_night_not_completed", "opening_regular_action",
+      "unverified_public_reference", "inactive_speech_target"].includes(review?.reason);
     const switchProvider = job.provider === "ark" && !review?.action && review?.reason !== "input_scope_violation" &&
       Boolean(this.env.DASHSCOPE_API_KEY);
     const useQwen = job.useQwen || switchProvider;

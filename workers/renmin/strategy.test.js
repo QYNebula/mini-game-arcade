@@ -79,7 +79,15 @@ test("opening day keeps regular actions closed and each role controls its own sk
   const first = speech(game, {}, "audit", "", { seat: 5 });
   assert.equal(first.round.decisionMaker, null);
   assert.match(describeAuditState(first), /今天没有纪检常规行动/);
-  assert.match(playable(first, { text: "今天由我拍板，建议先用情报查一个座位。" }).text, /今天没有纪检常规行动/);
+  for (const text of ["今天由我拍板，建议先用情报查一个座位。", "今晚我保留技能，配合沙书记建议对高育良进行跟踪。"]) {
+    let rejection;
+    assert.equal(playable(first, { text }, (reason) => { rejection = reason; return null; }), null);
+    assert.equal(rejection, "opening_regular_action");
+  }
+  const tomorrow = "别把站队和持牌混在一起。明天如果有明确线索，再对7号进行跟踪。";
+  assert.equal(playable(first, { text: tomorrow }).text, tomorrow);
+  const hold = "今晚不能对任何人进行跟踪。我们先核对手上的线索。";
+  assert.equal(playable(first, { text: hold }).text, hold);
   const question = speech(game, {}, "audit", "5号你无权干涉9号发不发动技能", { seat: 5 });
   assert.equal(canUpdate(question), false);
   assert.match(describeAuditState(question), /黑客由9号本人登记。黑客本轮登记了跳过/);

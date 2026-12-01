@@ -312,6 +312,7 @@ function publicMessages({ threads, incoming, ownRemarks }) {
 
 const previousNight = /昨[晚夜天]|(?:上|前)(?:一|个)?[晚夜]|昨天|上一轮|上一回合|前一天|首夜(?:已经|就|还)?(?:验|查|抓|死|被|结束了)/;
 const openingContext = "现在是首日白天。没有经过任何夜间阶段。请问当前观点或今晚打算，避免「昨晚」「昨天」或「上一轮」等说法。";
+const openingRoutine = /(?:先|就|马上|现在|今天)(?:用|查|做|执行|提交|派)[^。！？；]{0,10}(?:情报|跟踪|拘捕)|(?<!不)(?:建议|准备|打算|可以|先|就)对[^。！？；]{1,16}(?:进行|执行|使用)(?:跟踪|拘捕|情报)/;
 const reportedSpeech = /(?:刚才|刚刚|方才|先前|之前|此前|前面|昨天).{0,14}(?:说|话|发言|提到|问|回答|承认|表态)|(?:那(?:番|段|几句|句)(?:话|说法|发言)|(?:这番|这段)话)|(?:你|他|她|[1-9一二三四五六七八九]号|有人).{0,5}(?:刚说|说过|说了|提过|提到|自称|声称|没回答|没回应|承认了|答应了|先说)|(?:你|他|她|[1-9一二三四五六七八九]号)(?:说|问)的/;
 
 function verifySpeech(context, response, reject) {
@@ -331,9 +332,8 @@ function verifySpeech(context, response, reject) {
     if (view.chief === view.self.id && /(?:请|让|建议)?局长.{0,10}(?:派我|指派我|让我执行)/.test(normalized)) {
       return reject("confused_decision_maker");
     }
-    if (view.day === 1 && /(?:先|就|马上|现在|今天)(?:用|查|做|执行|提交|派).{0,10}(?:情报|跟踪|拘捕)/.test(normalized)) {
-      return { text: describeAuditState(context, "current") };
-    }
+    if (view.day === 1 && normalized.split(/[。！？；]/).some((sentence) =>
+      openingRoutine.test(sentence.split(/明天|次日|第二天|第2天/)[0]))) return reject("opening_regular_action");
     if (/(?:已提交|已登记|已拍板|我这就提交|我决定|那就定|我(?:来|去)拍板|拍板[:：]).{0,20}(?:突袭|黑客|监听|破晓|跟踪|拘捕|情报)/.test(normalized)) {
       const skill = /突袭|黑客|监听|破晓/.exec(normalized)?.[0];
       const kind = { 突袭: "raid", 黑客: "listen", 监听: "listen", 破晓: "dawn" }[skill];
@@ -442,7 +442,7 @@ const instructions = {
 };
 
 const speechTasks = {
-  team: "在本阵营群或同阵营私信里直接参与讨论。读 incoming 的完整论证，指出哪部分有依据、哪里有另一种解释、下一步怎么做。你可以同意、反对、部分采纳或提出新选择。区分裁判记录、队友报告和你的推断，避免重复整个输入或替其他玩家确认身份。text 写一到三句自然中文；可填简短 note 记录这个判断及依据，留给本席拍板或行动时参考。无人等回复且没有新内容可给 move=quiet。",
+  team: "在本阵营群或同阵营私信里直接参与讨论。读 incoming 的完整论证，指出哪部分有依据、哪里有另一种解释、下一步怎么做。你可以同意、反对、部分采纳或提出新选择。区分裁判记录、队友报告和你的推断。没有看到具体身份的席位只用号码称呼。text 写一到三句自然中文，不用重复整个输入；可填简短 note 记录这个判断及依据，留给本席拍板或行动时参考。无人等回复且没有新内容可给 move=quiet。",
   outreach: "你是中间人，依据自己的线索和公开发言决定要私下接触谁。成功站队靠行动。公屏自称身份只作推测。返回 peer 和 move（ask 试探、negotiate 谈条件、defer 保留判断、bluff 虚张声势、offer 报有一条线索）。只有本席持有证据才可选 offer。无合适对象时只填 move=quiet。这里不写台词。",
 };
 
@@ -451,7 +451,8 @@ function modelMessages(context) {
   const officialNotices = view.public.slice(-12);
   const voice = roles[view.self.role].voice;
   const profile = roleProfiles[view.self.role];
-  const openingReminder = view.day === 1 && view.phase === "day" ? "\n" + openingContext : "";
+  const openingReminder = view.day === 1 && view.phase === "day" ? "\n" + openingContext +
+    (round ? " 首日没有纪检常规行动。今天或今晚都不能情报、拘捕和跟踪。你可以讨论次日方案，或谈自己今天能登记的技能。" : "") : "";
   if (roleplaySpeech(context)) {
     const onPublic = channel === "public";
     const situation = {
