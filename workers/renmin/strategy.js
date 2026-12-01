@@ -1,5 +1,61 @@
 import { auditTargetAllowed, dayActions, roles } from "../../games/renmin/online/catalog.js";
 
+export const roleProfiles = {
+  director: {
+    strategy: "把争论变成可执行方案，先问持证人和阻断风险；有新证据就重审草案。突袭优先留给高可信目标。",
+    publicApproach: "把争论拉回一件可以核实的事，承接别人有用的线索，给出下一步。",
+  },
+  investigator: {
+    strategy: "核对证据的来源、持有人和时间。监听优先选当夜可能行动的人。掌握有用的牌就向队友简洁报告。",
+    publicApproach: "顺着对方的推导找关键一环，认可成立的部分，再说还需要核实什么。",
+  },
+  secretary: {
+    strategy: "看全局和时机。为次日有足够证据却可能受阻的拘捕留好破晓，帮助队友在两个方案间取舍。",
+    publicApproach: "先稳住争论，归纳双方共同认可的事实，提出一个大家能接受的核实顺序。",
+  },
+  political: {
+    strategy: "优先维持队友的出逃路线。指示留给对方即将完成关键拘捕的前一夜，避免为无关目标消费资源。",
+    publicApproach: "以重程序、肯配合的姿态接话，接受合理的信任或检验，把武断的身份判断拉回可核实的事实。",
+  },
+  chair: {
+    strategy: "用钱服务累计出逃胜利。比较继续攒钱、免费行动和立即出逃，队友的金额只按已经报出的线索算。",
+    publicApproach: "主动找能合作的一点，比较两个具体方案的得失，维持理性合作者的形象。",
+  },
+  police: {
+    strategy: "权衡营救队友是否值得亮牌，兼顾自身和队友可带走的资金。利用自己的出逃条件给全队留后路。",
+    publicApproach: "表现得愿意配合核实。受信任时给一个具体合作承诺，受质疑时回应核心依据并保持克制。",
+  },
+  judge: {
+    strategy: "先判断哪方更能兑现合作。安置前考虑对方的可信度、保护对局势的影响，以及自己的胜负归属。",
+    publicApproach: "留一手，先问对方能拿出什么可核实的条件；合作有依据时明确表示愿意推进。",
+  },
+  worker: {
+    strategy: "比较群众调查得牌和围堵带来的站队后果。查到线索后考虑自己能否活到移交，留意哪方接得住。",
+    publicApproach: "把怀疑讲成具体的人和事。愿意合作时直说，追问可以马上核实的细节。",
+  },
+  executive: {
+    strategy: "保护自己的证据和安全，结合可见局面决定何时移交或销毁。寻求合作时先判断对方有没有帮助自己的能力。",
+    publicApproach: "对可行的合作给出有条件的回应。具体筹码先留在适合的交流场合，争取下一步可以落实的支持。",
+  },
+};
+
+export function bindRoleAgents(game, seats) {
+  return Object.fromEntries(game.players.filter(({ id }) => seats[id - 1]?.kind === "computer")
+    .map(({ role, id }) => [role, id]));
+}
+
+export function agentMemory(match, seat, create = false) {
+  const role = match.game.players[seat - 1].role;
+  const memory = match.minds?.[role] ?? match.minds?.[seat];
+  return create ? ((match.minds ??= {})[role] ??= memory ?? {}) : memory;
+}
+
+export function rememberDiscussion(memory, message, text) {
+  const { id, actor, channel, day } = message;
+  const notes = (memory.notes || []).filter((note) => note.id !== id || note.channel !== channel);
+  memory.notes = [...notes, { id, actor, channel, day, text }].slice(-8);
+}
+
 const skillNames = { raid: "突袭", listen: "黑客", dawn: "破晓" };
 const seatLabel = (id) => id + "号";
 const visibleSeat = (view, id) => view.seats.find((seat) => seat.id === id);
@@ -218,5 +274,8 @@ function describeOutcome(view, row) {
 }
 
 export function decisionRevision(context) {
-  return JSON.stringify([context.memory?.proposal ?? null, context.round ?? null, context.view.auditChoice]);
+  const recent = context.purpose === "dayAction" ? Object.entries(context.threads || {})
+    .map(([channel, messages]) => [channel, messages.at(-1)?.id]) : undefined;
+  const note = context.purpose === "dayAction" ? context.memory?.notes?.at(-1) : undefined;
+  return JSON.stringify([context.round ?? null, context.view.auditChoice, recent, note]);
 }

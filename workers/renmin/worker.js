@@ -1,11 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
 import { playerAlias, roles } from "../../games/renmin/online/catalog.js";
 import { advance, applyChoice, channelFor, chatExportScope, createMatch, extendDiscussion, faction, find, live, nextTransition, viewFor } from "./match.js";
-import { callModel, configuredChatModel, configuredModel, fallback, playable, updateReads } from "./agents.js";
+import { callModel, configuredChatModel, configuredModel, fallback, modelAvailable, modelProvider, playable, roleplaySpeech, updateReads } from "./agents.js";
 import { purgeDiagnostics, traceFor, writeDiagnostic } from "./diagnostics.js";
 import { budgetReason, dmKey, jobPriority, jobTime, publicLead, queueJob, queueOutreach, queuePublicNotice, queueReply, spoken } from "./discussion.js";
 import { rulebookVersion } from "./rulebook.js";
-import { auditConversation, auditIntent, decisionRevision, describeAuditState, outsideTeamDm, reviewTactics, roundFacts, teamConversation } from "./strategy.js";
+import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAction, describeAuditState, outsideTeamDm, rememberDiscussion, reviewTactics, roundFacts } from "./strategy.js";
 
 const protocol = "arcade-room-v1";
 const gameKey = "renmin";
@@ -82,9 +82,9 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === "/health" && request.method === "GET") {
-      const enabled = Boolean(env.DASHSCOPE_API_KEY);
-      return json({ service: "renmin-playtest", model: enabled ? configuredModel(env) : null,
-        chatModel: enabled ? configuredChatModel(env) : null, callLimit: callLimit(env), rulebookVersion });
+      return json({ service: "renmin-playtest", model: env.DASHSCOPE_API_KEY ? configuredModel(env) : null,
+        chatModel: env.ARK_API_KEY || env.DASHSCOPE_API_KEY ? configuredChatModel(env) : null,
+        callLimit: callLimit(env), rulebookVersion });
     }
     if (!path.startsWith("/api/")) return env.ASSETS.fetch(request);
     const origin = request.headers.get("Origin");
@@ -159,7 +159,7 @@ export class RenminRoom extends DurableObject {
     const waits = paused ? this.participants(room).filter((entry) => entry.until).map((entry) => entry.until) : [];
     return {
       code: room.code, host: person.id === room.host, you: own, phase: room.phase, ready: this.ready(room),
-      clock: Date.now(), notice: room.notice, ai: Boolean(this.env.DASHSCOPE_API_KEY),
+      clock: Date.now(), notice: room.notice, ai: Boolean(this.env.DASHSCOPE_API_KEY || this.env.ARK_API_KEY),
       pausedAt: paused || 0, pauseUntil: waits.length ? Math.min(...waits) : 0,
       ...(room.phase === "lobby" ? {
         selectedRole: person.selectedRole ?? null,
@@ -394,10 +394,11 @@ export class RenminRoom extends DurableObject {
     const names = room.seats.map((_, i) => playerAlias(i + 1));
     const selections = room.seats.map((slot) => slot.kind === "human" ?
       room.people.find((person) => person.id === slot.id)?.selectedRole : null);
+    const game = createMatch(names, crypto.getRandomValues(new Uint32Array(1))[0], now, selections);
     room.phase = "playing";
     room.notice = "";
     room.match = {
-      id: crypto.randomUUID(), game: createMatch(names, crypto.getRandomValues(new Uint32Array(1))[0], now, selections),
+      id: crypto.randomUUID(), game, agents: bindRoleAgents(game, room.seats),
       stage: 0, jobId: 0, jobs: [], minds: {}, pausedAt: 0,
       usage: { calls: 0, input: 0, output: 0, cached: 0, fallback: 0, lastError: "", elapsed: 0 },
     };
@@ -543,7 +544,7 @@ export class RenminRoom extends DurableObject {
     const game = match.game;
     const seat = job.seat;
     const view = viewFor(game, seat);
-    if (!view.self.alive || room.seats[seat - 1]?.kind !== "computer") return null;
+    if (!view.self.alive || room.seats[seat - 1]?.kind !== "computer" || match.agents && match.agents[view.self.role] !== seat) return null;
     if (job.purpose === "speech" && (game.phase !== "day" || !job.outreach && !channelFor(game, seat, job.channel)) ||
         job.purpose === "auditSkill" && (!view.auditSkill || view.auditChoice) ||
         job.purpose === "dayAction" && view.chief !== seat ||
@@ -552,14 +553,15 @@ export class RenminRoom extends DurableObject {
         job.purpose === "rescue" && (!view.detention?.canRescue || view.detention.answered)) return null;
     const threads = { public: this.history(match, "public", undefined, 14) };
     const side = faction(view.self);
-    const writing = job.purpose === "speech" && (job.plan || job.channel !== "public");
-    if (side !== "middle" && (!writing || teamConversation(view, job.channel))) {
-      threads[side] = this.history(match, side, undefined, 14);
+    const speech = job.purpose === "speech";
+    const scoped = roleplaySpeech({ ...job, view }) || job.outreach;
+    if (side !== "middle" && !scoped) {
+      threads[side] = this.history(match, side, undefined, job.purpose === "dayAction" ? 24 : 14);
     }
-    if (!writing || job.channel?.startsWith("dm:")) {
+    if (!speech || job.channel?.startsWith("dm:")) {
       for (const other of view.seats.filter((player) => player.id !== seat)) {
         const key = dmKey(seat, other.id);
-        if (!channelFor(game, seat, key) || writing && key !== job.channel) continue;
+        if (!channelFor(game, seat, key) || speech && key !== job.channel) continue;
         const rows = this.history(match, key, undefined, key === job.channel ? 12 : 4);
         if (rows.length) threads[key] = rows;
       }
@@ -569,17 +571,19 @@ export class RenminRoom extends DurableObject {
       .filter((entry) => entry.id >= reply.first && entry.actor === reply.actor) : [];
     const ownRemarks = [...this.ctx.storage.sql.exec(
       "SELECT id, channel, actor, day, text FROM messages WHERE match_id = ? AND actor = ? AND (? IS NULL OR channel = 'public' OR channel = ?) ORDER BY sent DESC LIMIT 12",
-      match.id, seat, writing ? job.channel ?? "public" : null, writing ? job.channel ?? "public" : null,
+      match.id, seat, speech ? job.channel ?? "public" : null, speech ? job.channel ?? "public" : null,
     )].reverse();
-    const memory = job.plan ? undefined : match.minds?.[seat];
+    const mind = scoped ? undefined : agentMemory(match, seat);
+    const memory = mind?.notes ? { ...mind, notes: mind.notes.filter(({ channel }) => channelFor(game, seat, channel) &&
+      (!speech || channel === job.channel || channel === side)) } : mind;
     const round = side === "audit" && (job.purpose !== "speech" || auditConversation(view, job.channel)) ?
       roundFacts(view, memory) : undefined;
     const intent = round && job.purpose === "speech" ? auditIntent(view, incoming) : null;
     return {
       view, threads, purpose: job.purpose, channel: job.channel, plan: job.plan, incoming, ownRemarks,
       replyTo: reply?.actor ?? job.replyTo, mustReply: Boolean(reply && job.priority <= 2),
-      memory, round, intent, tactical: reviewTactics(view, job, intent), briefed: job.briefed,
-      tacticsApplied: job.tacticsApplied, retry: job.retry, outreach: job.outreach, initiated: job.initiated,
+      memory, round, intent, tactical: reviewTactics(view, job, intent),
+      retry: job.retry, useQwen: job.useQwen, outreach: job.outreach, initiated: job.initiated,
       notice: job.notice ? game.public.find((entry) => entry.id === job.notice) : undefined,
     };
   }
@@ -596,12 +600,13 @@ export class RenminRoom extends DurableObject {
         if (registration && !applyChoice(match.game, job.seat, registration, now)) {
           return { outcome: "rejected", reason: "action_no_longer_available" };
         }
-        const mind = ((match.minds ??= {})[job.seat] ??= {});
+        const mind = agentMemory(match, job.seat, true);
         if (proposal) mind.proposal = { ...proposal, day: context.view.day };
+        else if (proposal === null) delete mind.proposal;
         const view = viewFor(match.game, job.seat);
         const updated = { ...context, view, round: roundFacts(view, mind) };
-        text = (registration ? describeAuditState(updated, "skill") : "") +
-          (proposal ? describeAuditState(updated, "current") : "") || describeAuditState(updated);
+        text = [text, registration ? describeAuditState(updated, "skill") : "",
+          proposal !== undefined ? describeAuditState(updated, "current") : ""].filter(Boolean).join(" ");
         prepared = { proposal, registration };
       }
       if (action.plan) {
@@ -613,6 +618,7 @@ export class RenminRoom extends DurableObject {
         });
         return { outcome: "planned", draftJob: next.id, peer: action.contact, ...action.plan };
       } else if (text) {
+        if (action.note && context.incoming.length) rememberDiscussion(agentMemory(match, job.seat, true), context.incoming.at(-1), action.note);
         spoken(match, job, now);
         const posted = this.post(room, job.seat, job.channel, text, now);
         queueReply(match, room.seats, posted, now, job);
@@ -622,9 +628,16 @@ export class RenminRoom extends DurableObject {
       return { outcome: "quiet" };
     }
     if (!applyChoice(match.game, job.seat, action, now)) return { outcome: "rejected", reason: "action_no_longer_available" };
-    const mind = ((match.minds ??= {})[job.seat] ??= {});
+    const mind = agentMemory(match, job.seat, true);
     const choice = { ...action, day: context.view.day };
     mind.choices = [...(mind.choices || []), choice].slice(-12);
+    const draft = context.round?.proposal;
+    if (job.purpose === "dayAction" && draft &&
+        (draft.kind !== action.kind || draft.target !== action.target || draft.member !== action.member)) {
+      const reason = context.threads.audit?.find((row) => row.id === action.reasonMessage);
+      const opening = reason ? "参考了" + reason.actor + "号在纪检群补充的线索。" : "根据最新讨论调整了草案。";
+      this.post(room, job.seat, "audit", opening + "已提交" + describeAction(context.view, action) + "。", now);
+    }
     return { outcome: "applied", kind: action.kind, target: action.target, member: action.member };
   }
 
@@ -635,8 +648,8 @@ export class RenminRoom extends DurableObject {
     if (review) {
       const result = this.deliver(room, job, context, review, now);
       if (result.outcome !== "rejected") {
-        if (!job.plan && review.reads) {
-          const mind = ((match.minds ??= {})[job.seat] ??= {});
+        if (!roleplaySpeech(context) && review.reads) {
+          const mind = agentMemory(match, job.seat, true);
           mind.reads = updateReads(mind.reads, review, context.view);
         }
         writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "decision", { ...result, source });
@@ -652,14 +665,9 @@ export class RenminRoom extends DurableObject {
       return;
     }
     match.usage.fallback++;
-    if (fallbackReason === "watchdog_timeout") match.usage.lastError = "百炼请求超时";
-    const safeContext = { ...context, tactical: false };
-    const compose = job.purpose === "speech" && !context.plan &&
-      (job.channel === "public" || outsideTeamDm(context.view, job.channel));
-    const chosen = context.tactical ? context : compose ?
-      { ...safeContext, plan: playable(safeContext, fallback(safeContext))?.plan } : safeContext;
-    const safe = reviewChoice(chosen, fallback(chosen));
-    const result = this.deliver(room, job, chosen, safe, now);
+    if (fallbackReason === "watchdog_timeout") match.usage.lastError = "模型请求超时";
+    const safe = reviewChoice(context, fallback(context));
+    const result = this.deliver(room, job, context, safe, now);
     writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "fallback", {
       ...result, cause: rejected || fallbackReason,
     });
@@ -668,26 +676,26 @@ export class RenminRoom extends DurableObject {
   completeJob(room, job, context, review, now, fallbackReason, source = "model") {
     const match = room.match;
     match.jobs = match.jobs.filter((item) => item.id !== job.id);
-    if (job.purpose === "dayAction" && context.round?.proposal) {
-      return this.resolveJob(room, job, context, reviewChoice(context, context.round.proposal), now, null, "plan");
-    }
     const stale = source === "model" && job.revision !== undefined && job.revision !== decisionRevision(context);
-    const actionRetry = (job.purpose !== "speech" || context.tactical) &&
+    const actionRetry = (job.purpose !== "speech" || context.round) &&
       ["model_truncated", "bad_model_json", "invalid_action", "invalid_tactical_choice"].includes(review?.reason);
     const speechRetry = job.purpose === "speech" && (review?.reason === "first_night_not_completed" ||
-      job.plan && ["unverified_public_reference", "inactive_speech_target"].includes(review?.reason));
-    const retry = !job.retry && (actionRetry || speechRetry);
+      ["unverified_public_reference", "inactive_speech_target"].includes(review?.reason));
+    const switchProvider = job.provider === "ark" && !review?.action && review?.reason !== "input_scope_violation" &&
+      Boolean(this.env.DASHSCOPE_API_KEY);
+    const useQwen = job.useQwen || switchProvider;
+    const retry = !job.retry && (actionRetry || speechRetry || switchProvider);
     const timeLeft = context.view.phase === "day" && context.view.day > 1 || now + 7800 < context.view.until;
-    if ((stale && !job.revised || retry) && timeLeft && this.env.DASHSCOPE_API_KEY &&
+    if ((stale && !job.revised || retry) && timeLeft && modelAvailable(this.env, { ...context, useQwen }) &&
         !budgetReason(callLimit(this.env), match.usage.calls, job)) {
-      const { channel, reply, priority, depth, plan, briefed, tacticsApplied, notice, initiated, outreach } = job;
+      const { channel, reply, priority, depth, plan, notice, initiated, outreach } = job;
       const next = queueJob(match, job.seat, job.purpose, now + 50, {
-        channel, reply, priority, depth, plan, briefed, tacticsApplied, notice, initiated, outreach,
+        channel, reply, priority, depth, plan, notice, initiated, outreach, useQwen,
         traceRoot: job.traceRoot ?? job.id,
         revised: Boolean(job.revised || stale), retry: Boolean(job.retry || retry),
       });
       writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, traceFor(room, job), "retry", {
-        reason: stale ? "decision_changed" : review.reason, nextJob: next.id,
+        reason: stale ? "decision_changed" : review?.reason || fallbackReason, nextJob: next.id,
       });
       return;
     }
@@ -701,7 +709,7 @@ export class RenminRoom extends DurableObject {
     let reason;
     let providerStatus;
     try { response = await callModel(this.env, context, report); } catch (failure) {
-      error = /^百炼返回 HTTP [0-9]{3}$/.test(failure.message) ? failure.message : "百炼请求超时或暂不可用";
+      error = /^模型返回 HTTP [0-9]{3}$/.test(failure.message) ? failure.message : "模型请求超时或暂不可用";
       reason = failure.code === "input_scope_violation" || failure.code === "provider_http" ? failure.code :
         ["TimeoutError", "AbortError"].includes(failure.name) ? "provider_timeout" : "provider_failure";
       providerStatus = Number.isInteger(failure.status) ? failure.status : undefined;
@@ -709,7 +717,7 @@ export class RenminRoom extends DurableObject {
     const time = Date.now();
     const room = this.refresh(this.load(), time);
     report("model_response", {
-      outcome: response ? "received" : "failed", reason,
+      outcome: response ? "received" : "failed", reason, provider: job.provider,
       elapsedMs: time - now, providerStatus, providerRequest: response?.providerRequest,
       inputTokens: response?.input, outputTokens: response?.output, finishReason: response?.finishReason,
     });
@@ -777,20 +785,18 @@ export class RenminRoom extends DurableObject {
           continue;
         }
       }
-      const verifiedReply = job.purpose === "speech" && !context.tactical && context.round &&
-        (context.intent || context.view.day === 1 && !context.incoming.length) ? describeAuditState(context) : "";
-      const reviewed = verifiedReply ? { action: { text: verifiedReply } } :
-        job.reviewed ?? (Object.hasOwn(job, "result") ? reviewChoice(context, job.result) : null);
-      const fallbackReason = job.expires ? "watchdog_timeout" : !this.env.DASHSCOPE_API_KEY ? "model_disabled" :
+      const reviewed = job.reviewed ?? (Object.hasOwn(job, "result") ? reviewChoice(context, job.result) : null);
+      const fallbackReason = job.expires ? "watchdog_timeout" : !modelAvailable(this.env, context) ? "model_disabled" :
         budgetReason(callLimit(this.env), match.usage.calls, job);
-      if (reviewed || fallbackReason || job.purpose === "dayAction" && context.round?.proposal) {
-        this.completeJob(room, job, context, reviewed, now, fallbackReason, verifiedReply ? "record" : "model");
+      if (reviewed || fallbackReason) {
+        this.completeJob(room, job, context, reviewed, now, fallbackReason);
         this.step(room, now);
         const type = context.tactical ? "auditSkill" : job.purpose;
         if (type !== "speech") audiences.push(this.choiceAudience(room, job.seat, type, stage));
       } else {
         job.due = 0;
         job.expires = now + 7600;
+        job.provider = modelProvider(this.env, context);
         if (context.round) job.revision = decisionRevision(context);
         match.usage.calls++;
         started.push({ job, context, trace: traceFor(room, job) });

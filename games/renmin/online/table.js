@@ -549,7 +549,7 @@ function renderWinner(match) {
   if (match.usage) {
     const usage = match.usage;
     const response = usage.calls ? " · 平均 " + (usage.elapsed / usage.calls / 1000).toFixed(1) + " 秒" : "";
-    $("winner").append(element("p", "muted", "百炼 " + usage.calls + " / " + usage.limit + " 次 · 输入 " + usage.input +
+    $("winner").append(element("p", "muted", "模型调用 " + usage.calls + " / " + usage.limit + " 次 · 输入 " + usage.input +
       " · 输出 " + usage.output + " · 缓存 " + usage.cached + " · 规则电脑 " + usage.fallback + " 次" + response));
     if (usage.lastError) $("winner").append(element("p", "muted", "最近一次模型问题 · " + usage.lastError));
   }

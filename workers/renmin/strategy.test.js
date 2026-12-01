@@ -3,7 +3,8 @@ import { test } from "node:test";
 import { botNames, timing } from "../../games/renmin/online/catalog.js";
 import { advance, applyChoice, chatExportScope, createMatch, viewFor } from "./match.js";
 import { callModel, fallback, playable } from "./agents.js";
-import { auditConversation, auditIntent, decisionRevision, describeAuditState, reviewTactics, roundFacts } from "./strategy.js";
+import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAuditState,
+  rememberDiscussion, reviewTactics, roleProfiles, roundFacts } from "./strategy.js";
 
 const make = () => createMatch(botNames, 252741, 0);
 const speech = (game, mind, channel, text, more = {}) => {
@@ -29,8 +30,9 @@ test("the chief can change a raid discussed in a DM and still submit a separate 
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     const payload = JSON.parse(options.body);
     calls.push({ model: payload.model, packet: JSON.parse(payload.messages[1].content) });
-    const content = JSON.stringify(payload.model === "qwen3.7-plus" ?
-      { proposal: { kind: "arrest", target: 3, member: 1 }, registration: { kind: "raid", target: 9 } } :
+    const content = JSON.stringify(calls.length === 1 ?
+      { text: "3号已有证据，先把突袭留给9号。", proposal: { kind: "arrest", target: 3, member: 1 },
+        registration: { kind: "raid", target: 9 } } :
       { report: "skill" });
     return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
   });
@@ -47,7 +49,7 @@ test("the chief can change a raid discussed in a DM and still submit a separate 
     const reply = playable(view, (await callModel(env, view)).choice);
     assert.equal(reply.text, "我已登记突袭9号，入夜前还可以改。");
   }
-  assert.deepEqual(calls.map(({ model }) => model), ["qwen3.7-plus", "qwen3.8-flash", "qwen3.8-flash"]);
+  assert.deepEqual(calls.map(({ model }) => model), Array(3).fill("qwen3.7-plus"));
   assert.deepEqual(calls[1].packet.round, calls[2].packet.round);
   assert.equal(calls[1].packet.voice, calls[0].packet.voice);
   assert(!JSON.stringify(calls[1].packet).includes("你突袭9号吧。"));
@@ -119,13 +121,60 @@ test("a two-card question is answered without changing the draft, but a clear fo
   assert(canUpdate(update));
   const accepted = { kind: "follow", target: 7, member: 1 };
   assert.deepEqual(playable(update, fallback(update)).tactics, { proposal: accepted, registration: null });
-  assert.equal(playable(update, { proposal: { ...accepted, member: 9 }, registration: null }), null);
+  const alternative = { ...accepted, member: 9 };
+  assert.deepEqual(playable(update, { text: "可以让9号攒第二张牌。", proposal: alternative }).tactics.proposal, alternative);
+  assert.equal(playable(update, { proposal: { ...accepted, member: 6 } }), null);
   mind.proposal = { day: 13, ...accepted };
   const fromGroup = speech(game, mind, "audit", line, { seat: 5 });
   const fromDm = speech(game, mind, "dm:1:5", "今天打算怎么安排？", { seat: 5 });
   for (const query of [fromGroup, fromDm]) assert.match(describeAuditState(query), /草案.*跟踪7号，?由1号接收证据|跟踪7号，由1号接收证据.*草案/);
   const submit = { ...fromGroup, purpose: "dayAction" };
   assert.deepEqual(playable(submit, fallback(submit)), { type: "dayAction", ...accepted });
+});
+
+test("each computer follows its assigned role, with fresh memory in each match", () => {
+  const seats = botNames.map((_, index) => ({ kind: index === 0 ? "human" : "computer" }));
+  const first = { game: make(), minds: { 1: { reads: {} } } };
+  const second = { game: replay() };
+  const firstAgents = bindRoleAgents(first.game, seats);
+  const secondAgents = bindRoleAgents(second.game, seats);
+  assert.equal(firstAgents.investigator, undefined);
+  assert.equal(secondAgents.investigator, 9);
+  assert.equal(firstAgents.director, 7);
+  assert.equal(secondAgents.director, 5);
+  assert(Object.keys(secondAgents).every((role) => Object.hasOwn(roleProfiles, role)));
+  assert.equal(Object.keys(roleProfiles).length, 9);
+  assert.equal(agentMemory(first, 1), first.minds[1]);
+  const firstMind = agentMemory(first, firstAgents.director, true);
+  firstMind.reads = { 3: { stance: "suspect", day: 1 } };
+  assert.equal(first.minds.director, firstMind);
+  assert.equal(agentMemory(first, 6), undefined);
+  assert.equal(agentMemory(second, secondAgents.director), undefined);
+  assert.deepEqual(agentMemory(second, secondAgents.director, true), {});
+});
+
+test("new team reasoning reaches the final choice and can override the earlier draft", async (t) => {
+  const game = replay();
+  game.day = 3;
+  const mind = { proposal: { day: 3, kind: "follow", target: 7, member: 1 } };
+  const previous = { ...speech(game, mind, "audit", "", { seat: 5 }), purpose: "dayAction" };
+  const message = { id: 14, actor: 1, day: 3, channel: "audit", text: "5号，先核实8号有没有违法牌。昨天公布了跟踪，人没跑，说明不了太多。" };
+  const context = speech(game, mind, "audit", message.text, { seat: 5, incoming: [message] });
+  const reply = playable(context, { text: "对，没出逃不能证明他没牌。先查这个疑点。", note: "没出逃不能证明8号没有违法牌" });
+  rememberDiscussion(mind, message, reply.note);
+  const formal = { ...previous, threads: { ...previous.threads, audit: [message] } };
+  assert.notEqual(decisionRevision(previous), decisionRevision(formal));
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const packet = JSON.parse(JSON.parse(options.body).messages[1].content);
+    assert.deepEqual(packet.round.proposal, { kind: "follow", target: 7, member: 1 });
+    assert.equal(packet.threads.audit[0].text, message.text);
+    assert.deepEqual(packet.discussionNotes, [{ id: 14, actor: 1, day: 3, channel: "audit", text: reply.note }]);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ kind: "intel", target: 8, reasonMessage: 14 }) } }] });
+  });
+  const submitted = playable(formal, (await callModel({ DASHSCOPE_API_KEY: "test-key" }, formal)).choice);
+  assert.deepEqual(submitted, { type: "dayAction", kind: "intel", target: 8, reasonMessage: 14 });
+  assert(applyChoice(game, 5, submitted, game.until));
+  assert(game.public.some((event) => event.kind === "intel" && event.target === 8));
 });
 
 test("team replies do not claim unknown allies or ask the chief to appoint himself", () => {

@@ -1,4 +1,4 @@
-import { channelFor, faction, live } from "./match.js";
+import { channelFor, decisionMaker, faction, live } from "./match.js";
 
 const replyDelay = 1200;
 const channelGap = { public: 1700, audit: 1000, corrupt: 1000 };
@@ -16,14 +16,21 @@ export function queueReply(match, seats, message, now, parent) {
   const { actor, channel, id, text } = message;
   const directMessage = channel.startsWith("dm:");
   if (parent && (channel === "public" || directMessage && !parent.initiated || parent.depth >= 1)) return;
+  const normalized = text.normalize("NFKC");
+  const address = channel === "public" ? /(?:^|[^0-9])([1-9])\s*号/.exec(normalized) :
+    /^\s*([1-9])\s*号\s*(?:[,，:：]|你)|@([1-9])\s*号/.exec(normalized);
   const mentioned = directMessage ? channel.split(":").slice(1).map(Number).find((seat) => seat !== actor) :
-    Number(/(?:^|[^0-9])([1-9])\s*号/.exec(text.normalize("NFKC"))?.[1]);
+    Number(address?.[1] ?? address?.[2]);
   if (channel === "public" && !mentioned && !publicLead(text)) return;
   const bots = match.game.players.filter((player) => player.id !== actor && live(player) &&
     seats[player.id - 1]?.kind === "computer" && channelFor(match.game, player.id, channel));
   const waiting = (seat) => match.jobs.filter((job) => job.purpose === "speech" && job.seat === seat &&
     job.channel === channel && !job.expires && !job.plan && !job.briefed);
-  const bot = mentioned ? bots.find((player) => player.id === mentioned) :
+  const named = bots.find((player) => player.id === mentioned);
+  if (mentioned && !named && (directMessage || channel === "public" || seats[mentioned - 1]?.kind === "human" &&
+      channelFor(match.game, mentioned, channel))) return;
+  const chief = channel === "audit" && !parent && decisionMaker(match.game)?.id;
+  const bot = named || bots.find((player) => player.id === chief) ||
     bots.find((player) => waiting(player.id).some((job) => job.reply?.actor === actor)) ||
     bots.sort((a, b) => (match.lastSpoke?.[a.id] || 0) - (match.lastSpoke?.[b.id] || 0))
       .find((player) => !waiting(player.id).some((job) => job.reply));
@@ -32,7 +39,7 @@ export function queueReply(match, seats, message, now, parent) {
   const queued = waiting(bot.id);
   if (parent && queued.some((job) => job.reply && job.priority <= 2)) return;
   const pending = queued.find((job) => job.reply?.actor === actor) || queued.find((job) => !job.reply);
-  const priority = parent ? 3 : directMessage ? 0 : mentioned ? 1 : 2;
+  const priority = parent ? 3 : directMessage ? 0 : named ? 1 : 2;
   const reply = { actor, first: pending?.reply?.first ?? id, last: id };
   const fields = { channel, reply, priority, depth: parent ? (parent.depth || 0) + 1 : 0 };
   if (pending) Object.assign(pending, fields, { due: now + replyDelay });

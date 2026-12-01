@@ -3,8 +3,7 @@ const oneDay = 24 * 60 * 60 * 1000;
 export function traceFor(room, job) {
   const { id, game } = room.match;
   const part = job.outreach ? "dm_outreach" : job.purpose !== "speech" ? job.purpose :
-    job.channel !== "public" ? job.tactical ? "tactics" : job.plan ? "dm_draft" : job.stranger ? "dm_plan" : "chat" :
-    job.plan ? "public_draft" : "public_plan";
+    job.channel === "public" ? "public_chat" : job.stranger ? "dm_chat" : job.tactical ? "tactics" : "chat";
   return {
     room: room.code, match: id, trace: id + "/" + (job.traceRoot ?? job.id), job: job.id,
     seat: job.seat, day: game.day, phase: game.phase, stage: game.stage, part, channel: job.channel ?? null,
@@ -42,7 +41,7 @@ export function describeSentInput(body) {
   const { messages, model } = JSON.parse(body);
   const packet = JSON.parse(messages.at(-1).content);
   const chat = {};
-  for (const field of ["publicChat", "dmChat", "incoming", "ownRemarks", "ownPublicRemarks"]) {
+  for (const field of ["publicChat", "dmChat", "incoming", "ownRemarks", "ownPublicRemarks", "discussionNotes"]) {
     if (Array.isArray(packet[field])) chat[field] = packet[field].map(roomMessage);
   }
   for (const [channel, rows] of Object.entries(packet.threads || {})) {
