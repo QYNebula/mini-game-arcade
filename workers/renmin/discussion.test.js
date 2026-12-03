@@ -265,6 +265,8 @@ test("stranger DMs make a decision with this seat's facts and the current conver
 
   const threat = "如果你继续拿这件事压我，我马上就去公屏说清楚。";
   assert.equal(playable(draft, { text: threat }).text, threat);
+  assert.deepEqual(playable(draft, { text: threat, publicPost: " " }), { text: threat });
+  assert.deepEqual(playable(draft, { text: threat, publicPost: "我是公安厅长。" }), { text: threat });
   const commitment = "我现在就去公屏说清楚。";
   assert.equal(playable(draft, { text: commitment }), null);
   const publicPost = executive.id + "号，有线索就放到桌面上来，咱们一起核对。";

@@ -331,7 +331,8 @@ function verifySpeech(context, response, reject) {
     if (/监听.{0,10}(?:没触发|未触发|没结果|没有结果|无果)/.test(normalized) &&
         !view.inbox.some((note) => note.kind === "hacker" && note.day === view.day - 1)) return reject("unverified_listening_result");
   }
-  if (outsideTeamDm(view, channel) && !safePublicLine(view, text)) return reject("private_identity_or_card");
+  if (outsideTeamDm(view, channel) && !safePublicLine(view, text)) return reject("private_identity_or_card",
+    "用座位号称呼对方，围绕他提出的条件回应，把尚未公开的身份和具体底牌留在自己手中。");
   if (channel !== "public") return { text };
   if (!safePublicLine(view, text)) return reject("private_identity_or_card");
   const addressedSeat = Number(/^([1-9])号[,，:：]/.exec(normalized)?.[1]);
@@ -361,14 +362,16 @@ function negotiate(context, response, reject) {
   const committed = reply.text.split(/[。！？]/).some((sentence) =>
     !/如果|要是|除非|等你|再这样|否则|再不/.test(sentence) &&
     /(?:我(?:现在|马上|立刻|这就|当即)|我去).{0,8}(?:公屏|公开).{0,6}(?:说|发|揭发|说明|通报)/.test(sentence));
-  if (response.publicPost == null && !committed) return reply;
-  if (!context.canPublicPost) return reject("public_post_unavailable", "这次只能在当前私信内回应。可以谈条件或保留判断。");
+  const publication = speechText(response.publicPost, 220);
+  if (!publication && !committed) return reply;
+  if (!context.canPublicPost) return committed ?
+    reject("public_post_unavailable", "这次只能在当前私信内回应。可以谈条件或保留判断。") : reply;
   const publicContext = { ...context, channel: "public", round: undefined, incoming: [], ownRemarks: [] };
-  const post = verifySpeech(publicContext, { text: response.publicPost }, () => null);
+  const post = publication && verifySpeech(publicContext, { text: publication }, () => null);
   const copied = post && (context.threads?.[context.channel] || []).some(({ text }) =>
     typeof text === "string" && text.length >= 12 && post.text.includes(text));
-  if (!post || copied) return reject("public_post_requires_text",
-    "决定现在上公屏时，另填 publicPost，写一句全场听得懂的独立台词。只用座位号和可公开内容。施压时可用条件句。");
+  if (!post || copied) return committed ? reject("public_post_requires_text",
+    "决定现在上公屏时，另填 publicPost，写一句全场听得懂的独立台词。只用座位号和可公开内容。施压时可用条件句。") : reply;
   return { ...reply, publicPost: post.text };
 }
 
