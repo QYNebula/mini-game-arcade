@@ -1,11 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { playerAlias, roles } from "../../games/renmin/online/catalog.js";
-import { advance, applyChoice, channelFor, chatExportScope, createMatch, extendDiscussion, faction, find, live, nextTransition, viewFor } from "./match.js";
+import { playerAlias, roles, skillActions } from "../../games/renmin/online/catalog.js";
+import { advance, applyChoice, channelFor, chatExportScope, createMatch, decisionMaker, extendDiscussion, faction, find, inOffice, live, nextTransition, viewFor } from "./match.js";
 import { callModel, configuredChatModel, configuredModel, fallback, modelAvailable, modelProvider, playable, roleplaySpeech, updateReads } from "./agents.js";
 import { flushEvidenceDiagnostics, purgeDiagnostics, traceFor, writeDiagnostic } from "./diagnostics.js";
 import { budgetReason, dmKey, jobPriority, jobTime, publicLead, queueJob, queueOutreach, queuePublicNotice, queueReply, spoken } from "./discussion.js";
 import { rulebookVersion } from "./rulebook.js";
-import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAction, describeAuditState, outsideTeamDm, rememberDiscussion, reviewTactics, roundFacts } from "./strategy.js";
+import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAction, describeAuditState, newEvidenceReport, outsideTeamDm, rememberDiscussion, reviewTactics, roundFacts, sameDayAction } from "./strategy.js";
 
 const protocol = "arcade-room-v1";
 const gameKey = "renmin";
@@ -79,7 +79,14 @@ function reviewChoice(context, data) {
     correction = factualReply;
     return null;
   });
-  return { action, reason, correction, reads: data?.reads };
+  let returnedFields;
+  if (reason === "invalid_action" && context.purpose === "prelude") {
+    returnedFields = {
+      fields: ["kind", "action", "choice", "type", "target", "deliver"].filter((field) => Object.hasOwn(data, field)),
+      kind: typeof data.kind === "string" && Object.hasOwn(skillActions, data.kind) ? data.kind : undefined,
+    };
+  }
+  return { action, reason, correction, returnedFields, reads: data?.reads };
 }
 
 export default {
@@ -279,7 +286,16 @@ export class RenminRoom extends DurableObject {
     if (game.phase === "day") {
       const views = bots.map((player) => viewFor(game, player.id, now));
       const audit = views.filter((view) => faction(view.self) === "audit");
+      match.auditReports = [];
       for (const [i, view] of audit.entries()) {
+        const seat = view.self.id;
+        const text = game.day > 1 ? newEvidenceReport(game, seat) : "";
+        if (text) {
+          const posted = this.post(room, seat, "audit", text, now);
+          match.auditReports.push(posted);
+          writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, traceFor(room, { id: 0, seat, purpose: "evidence_report", channel: "audit" }),
+            "evidence_report", { messageId: posted.id, text });
+        }
         if (game.day > 1 || i === 0) queueJob(match, view.self.id, "speech", now + 4000 + i * 1500, { channel: "audit" });
         if (view.auditSkill) queueJob(match, view.self.id, "auditSkill", now + (game.day === 1 ? 20_000 : 170_000));
       }
@@ -515,7 +531,13 @@ export class RenminRoom extends DurableObject {
       if (channel === "public" && publicLead(text)) queueOutreach(match, room.seats, now, true);
       return this.commit(room, null, false);
     }
-    if (!applyChoice(game, id, action, now)) return fail("现在无法提交这个选择。");
+    if (!applyChoice(game, id, action, now)) {
+      if (action.type === "dayAction" && game.auditRules?.inOfficeOnly && decisionMaker(game)?.id === id &&
+          ["arrest", "follow"].includes(action.kind) && !inOffice(game, find(game, action.member))) {
+        return fail("请选择一名在岗的纪检成员。");
+      }
+      return fail("现在无法提交这个选择。");
+    }
     this.step(room, now);
     this.commit(room, this.choiceAudience(room, id, action.type, action.stage));
   }
@@ -563,6 +585,11 @@ export class RenminRoom extends DurableObject {
     const scoped = roleplaySpeech({ ...job, view }) || job.outreach;
     if (side !== "middle" && !scoped) {
       threads[side] = this.history(match, side, undefined, job.purpose === "dayAction" ? 24 : 14);
+      if (side === "audit") {
+        const reports = (match.auditReports || []).filter((report) => report.day === game.day &&
+          !threads.audit.some((message) => message.id === report.id));
+        threads.audit.unshift(...reports);
+      }
     }
     if (!speech || job.channel?.startsWith("dm:")) {
       for (const other of view.seats.filter((player) => player.id !== seat)) {
@@ -639,11 +666,11 @@ export class RenminRoom extends DurableObject {
     const mind = agentMemory(match, job.seat, true);
     const choice = { ...action, day: context.view.day };
     mind.choices = [...(mind.choices || []), choice].slice(-12);
-    const result = { outcome: "applied", kind: action.kind, target: action.target, member: action.member,
+    const result = { outcome: "applied", kind: action.kind, target: action.target, targets: action.targets, member: action.member,
       ...(job.purpose === "rescue" ? { use: action.use } : {}), ...(action.kind === "survey" ? { deliver: action.deliver } : {}) };
     if (job.purpose === "dayAction") {
       const draft = context.round?.proposal;
-      const changed = draft && (draft.kind !== action.kind || draft.target !== action.target || draft.member !== action.member);
+      const changed = draft && !sameDayAction(draft, action);
       const submission = match.game.auditHistory?.findLast((row) => row.type === "dayAction" && row.day === context.view.day);
       const reason = context.threads.audit?.find((row) => row.id === action.reasonMessage);
       if (changed || fallbackReason) {
@@ -673,7 +700,9 @@ export class RenminRoom extends DurableObject {
       }
       rejected = result.reason;
       match.usage.lastError = job.error || "模型返回了无法提交的选择";
-      writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "model_rejected", { reason: rejected, correction: review.correction });
+      writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "model_rejected", {
+        reason: rejected, correction: review.correction, returnedFields: review.returnedFields,
+      });
     }
 
     if (job.purpose === "speech" && !context.mustReply && budgetReached.has(fallbackReason)) {
@@ -713,6 +742,7 @@ export class RenminRoom extends DurableObject {
       });
       writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, traceFor(room, job), "retry", {
         reason: stale ? "decision_changed" : review?.reason || fallbackReason, nextJob: next.id, correction,
+        returnedFields: review?.returnedFields,
       });
       return;
     }

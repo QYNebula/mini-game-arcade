@@ -21,8 +21,10 @@ export const roles = {
     detail: "开局持有一张针对随机反派的证据，对方知道这张牌在你手中。第二晚起可移交给纪检并随纪检结算，或销毁并转边。" },
 };
 
+export const intelLimit = 2;
+
 export const dayActions = {
-  intel: { label: "情报", time: "过去", detail: "查目标上一夜结束时是否持有【违法】，结果发给在场纪检。" },
+  intel: { label: "情报", time: "过去", detail: "一次查一至两席上一夜结束时是否持有【违法】，结果分别发给在场纪检。" },
   arrest: { label: "拘捕", time: "现在", detail: "拘捕一名非纪检玩家，结算时核验执行人本人持有的证据。" },
   follow: { label: "跟踪", time: "将来", detail: "封锁当晚口岸，夜末向指定成员发放取证结果。" },
 };
@@ -54,4 +56,15 @@ export const timing = { opening: 120_000, discussion: 300_000, extension: 60_000
 export function auditTargetAllowed(kind, seat) {
   if (seat?.status !== "active") return false;
   return !["arrest", "raid", "follow"].includes(kind) || roles[seat.role]?.faction !== "audit";
+}
+
+export function intelTargets(action, limit = intelLimit) {
+  const targets = action.targets === undefined ? [action.target] : action.targets;
+  return Array.isArray(targets) && targets.length <= limit && targets.every(Number.isInteger) &&
+    new Set(targets).size === targets.length ? targets : [];
+}
+
+export function auditMembers(view, kind) {
+  return view.seats.filter((seat) => seat.status === "active" && roles[seat.role]?.faction === "audit" &&
+    (seat.onDuty || kind === "follow" && view.auditRules?.inOfficeOnly === false));
 }

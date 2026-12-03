@@ -1,4 +1,4 @@
-import { auditTargetAllowed, dayActions, factions, goal, nightActions, playerAlias, roles, timing } from "../../games/renmin/online/catalog.js";
+import { auditTargetAllowed, dayActions, factions, goal, intelLimit, intelTargets, nightActions, playerAlias, roles, timing } from "../../games/renmin/online/catalog.js";
 
 export const live = (player) => player?.status === "active";
 export const find = (game, id) => Number.isInteger(id) ? game.players[id - 1] : undefined;
@@ -10,6 +10,8 @@ export const decisionMaker = (game) => ["director", "investigator", "secretary"]
 const audit = (game) => game.players.filter((player) => live(player) && faction(player) === "audit");
 const corrupt = (game) => game.players.filter((player) => live(player) && faction(player) === "corrupt");
 const seat = (game, id) => id + " 号" + (find(game, id).revealed ? " " + roles[find(game, id).role].character : "");
+const currentAuditRules = { intelLimit, inOfficeOnly: true };
+const previousAuditRules = { intelLimit: 1, inOfficeOnly: false };
 
 function allegiance(game, player) {
   const side = faction(player);
@@ -48,6 +50,7 @@ function evidence(game, target, holder, source) {
 }
 
 function recordEvidence(game, card, from) {
+  card.receivedDay = game.day;
   (game.evidenceEvents ??= []).push({ card: card.id, target: card.target, holder: card.holder,
     source: card.source, from, day: game.day, phase: game.phase ?? "day", stage: game.stage });
 }
@@ -78,6 +81,7 @@ export function createMatch(names, seed, now, requestedRoles = []) {
   const game = {
     seed: seed >>> 0, stage: 0, day: 1, players: [], eventId: 0, cardId: 0,
     evidence: [], public: [], inbox: Object.fromEntries(names.map((_, i) => [i + 1, []])),
+    auditRules: currentAuditRules,
     pendingDepartures: [], auditChoices: {}, auditHistory: [], preludeChoices: {}, nightChoices: {},
     follow: null, listen: null, umbrella: null, detention: null, winner: null,
     nightCards: [], escaped: 0, rebatePending: false, raidUntil: 0, directedDay: 0,
@@ -229,9 +233,9 @@ function custodyBlocked(game, action) {
     action !== "intel" && (game.raidUntil >= game.day || game.blockadeDay === game.day);
 }
 
-function dayAction(game, choice, now) {
+function dayAction(game, choice, targets, now) {
   lockAudit(game);
-  const target = find(game, choice.target);
+  const [target] = targets;
   const member = find(game, choice.member);
   const action = choice.kind;
   const dawn = game.dawnDay === game.day;
@@ -239,27 +243,30 @@ function dayAction(game, choice, now) {
   const canArrest = inOffice(game, member) && proof >= (target.role === "political" ? 2 : 1) &&
     (dawn || game.umbrella?.target !== target.id || game.umbrella.kind !== "custody");
   const canFollow = live(member) && faction(member) === "audit";
-  const failed = custodyBlocked(game, action) || !live(target) ||
-    action === "arrest" && !canArrest || action === "follow" && !canFollow;
+  const failed = custodyBlocked(game, action) || action === "arrest" && !canArrest || action === "follow" && !canFollow;
+  const selection = { target: target.id, ...(targets.length > 1 ? { targets: targets.map((player) => player.id) } : {}) };
   recordAudit(game, { type: "dayAction", actor: decisionMaker(game)?.id, kind: action,
-    target: target.id, member: member?.id, status: failed ? "blocked" : action === "arrest" && !dawn ? "pending" : "executed",
+    ...selection, member: member?.id, status: failed ? "blocked" : action === "arrest" && !dawn ? "pending" : "executed",
     ...(action === "arrest" && dawn && !failed ? { dawn: true } : {}) });
 
   if (failed) {
     for (const player of audit(game)) {
       const text = action === "arrest" ? "本次拘捕未能执行。" : "本次" + dayActions[action].label + "未能执行。";
-      note(game, player.id, "failed", text, { action, target: target.id });
+      note(game, player.id, "failed", text, { action, ...selection });
     }
   } else if (action === "intel") {
     const night = game.day - 1;
-    const subject = seat(game, target.id);
     const basis = game.nightCards ? "card" : "behavior";
-    const found = basis === "card" ? game.nightCards.includes(target.id) :
-      Boolean(game.attempts?.some((entry) => entry.day === night && entry.actor === target.id));
-    announce(game, "intel", "纪检方对" + subject + "使用了情报。", { target: target.id });
-    const result = basis === "card" ? "第 " + night + " 夜结束时，" + subject +
-      (found ? "持有" : "未持有") + "【违法】。" : subject + "昨晚" + (found ? "有" : "无") + "违法行为。";
-    for (const player of audit(game)) note(game, player.id, "intel", result, { target: target.id, found, night, basis });
+    announce(game, "intel", "纪检方对" + targets.map((player) => seat(game, player.id)).join("、") + "使用了情报。", selection);
+    const recipients = audit(game);
+    for (const player of targets) {
+      const subject = seat(game, player.id);
+      const found = basis === "card" ? game.nightCards.includes(player.id) :
+        Boolean(game.attempts?.some((entry) => entry.day === night && entry.actor === player.id));
+      const result = basis === "card" ? "第 " + night + " 夜结束时，" + subject +
+        (found ? "持有" : "未持有") + "【违法】。" : subject + "昨晚" + (found ? "有" : "无") + "违法行为。";
+      for (const recipient of recipients) note(game, recipient.id, "intel", result, { target: player.id, found, night, basis });
+    }
   } else if (action === "follow") {
     game.follow = { target: target.id, holder: member.id, night: game.day };
     announce(game, "follow", "纪检方开始跟踪" + seat(game, target.id) + "并封锁其出逃口岸。", { target: target.id });
@@ -572,9 +579,14 @@ export function applyChoice(game, id, action, now) {
     }
     case "dayAction": {
       if (dayActionWindow(game, now) !== "submit" || decisionMaker(game)?.id !== id ||
-          !Object.hasOwn(dayActions, action.kind) || !auditTargetAllowed(action.kind, target) ||
-          action.kind !== "intel" && !find(game, action.member)) return false;
-      dayAction(game, action, now);
+          typeof action.kind !== "string" || !Object.hasOwn(dayActions, action.kind)) return false;
+      const rules = game.auditRules ?? previousAuditRules;
+      const intel = action.kind === "intel";
+      const targets = intel ? intelTargets(action, rules.intelLimit).map((seat) => find(game, seat)) : [target];
+      const member = find(game, action.member);
+      if (!targets.length || targets.some((player) => !auditTargetAllowed(action.kind, player)) ||
+          !intel && (!member || rules.inOfficeOnly && !inOffice(game, member))) return false;
+      dayAction(game, action, targets, now);
       return true;
     }
     case "rescue": {
@@ -651,6 +663,7 @@ export function viewFor(game, id, now = game.opened) {
     },
     chief,
     dayActionWindow: chief ? dayActionWindow(game, now) : "closed",
+    auditRules: game.auditRules ?? previousAuditRules,
     cards: game.evidence.filter((card) => card.holder === id).map(({ target, source, day }) => ({ target, source, day })),
     public: game.public.map(({ id, ...entry }) => entry),
     inbox: game.inbox[id].map(({ id, ...entry }) => entry),

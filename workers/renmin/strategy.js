@@ -1,4 +1,4 @@
-import { auditTargetAllowed, dayActions, roles } from "../../games/renmin/online/catalog.js";
+import { auditMembers, auditTargetAllowed, dayActions, intelTargets, roles } from "../../games/renmin/online/catalog.js";
 
 export const roleProfiles = {
   director: {
@@ -66,6 +66,9 @@ const skillIn = (text) => Object.keys(skillNames).find((key) => text.includes(sk
   (text.includes("监听") ? "listen" : undefined);
 
 function mentionedAction(text) {
+  const pair = /(?:情报(?:查|验)?|查|验)\s*([1-9])\s*号\s*(?:、|,|和|与|以及)\s*([1-9])\s*号/.exec(text) ??
+    /对\s*([1-9])\s*号\s*(?:、|,|和|与|以及)\s*([1-9])\s*号\s*(?:使用|用)情报/.exec(text);
+  if (pair) return { kind: "intel", target: Number(pair[1]), targets: pair.slice(1).map(Number) };
   const action = /(?:(拘捕|抓捕|抓)|(跟踪)|(?:情报(?:查|验)?|查|验))(?:过|了|一下)?\s*([1-9])\s*号/.exec(text);
   if (action) return { kind: action[1] ? "arrest" : action[2] ? "follow" : "intel", target: Number(action[3]) };
   const intel = /对\s*([1-9])\s*号(?:使用|用)情报/.exec(text);
@@ -164,16 +167,43 @@ export function currentProposal(view, mind) {
 
 export function checkProposal(view, candidate) {
   if (!candidate || view.dayActionWindow === "closed" || view.chief !== view.self.id ||
-      !Object.hasOwn(dayActions, candidate.kind) || !Number.isInteger(candidate.target)) return null;
+      typeof candidate.kind !== "string" || !Object.hasOwn(dayActions, candidate.kind)) return null;
+  if (candidate.kind === "intel") {
+    const targets = intelTargets(candidate, view.auditRules?.intelLimit);
+    if (!targets.length || targets.some((id) => !auditTargetAllowed("intel", visibleSeat(view, id)))) return null;
+    return { kind: "intel", target: targets[0], ...(targets.length > 1 ? { targets } : {}) };
+  }
   const target = visibleSeat(view, candidate.target);
   if (!auditTargetAllowed(candidate.kind, target)) return null;
-  if (candidate.kind === "intel") return { kind: "intel", target: target.id };
-  const member = visibleSeat(view, candidate.member);
-  if (candidate.kind === "arrest" && !member?.onDuty || candidate.kind === "follow" &&
-      (member?.status !== "active" || roles[member.role]?.faction !== "audit")) return null;
+  const member = auditMembers(view, candidate.kind).find((seat) => seat.id === candidate.member);
+  if (!member) return null;
   if (candidate.kind === "arrest" && member.id === view.self.id &&
       view.cards.filter((card) => card.target === target.id).length < (target.role === "political" ? 2 : 1)) return null;
   return { kind: candidate.kind, target: target.id, member: member.id };
+}
+
+export function sameDayAction(left, right) {
+  if (!left || !right || left.kind !== right.kind) return false;
+  if (left.kind !== "intel") return left.target === right.target && left.member === right.member;
+  const targets = intelTargets(left);
+  const other = intelTargets(right);
+  return targets.length > 0 && targets.length === other.length && targets.every((id) => other.includes(id));
+}
+
+export function newEvidenceReport(game, holder) {
+  const totals = new Map();
+  for (const card of game.evidence) {
+    if (card.holder !== holder) continue;
+    if (!totals.has(card.target)) totals.set(card.target, { added: 0, total: 0 });
+    const count = totals.get(card.target);
+    count.total++;
+    if (card.receivedDay === game.day - 1) count.added++;
+  }
+  return [...totals].filter(([, count]) => count.added > 0).map(([target, { added, total }]) => {
+    const expired = game.players[target - 1].status !== "active";
+    return "我有" + total + "张针对" + seatLabel(target) + "的证据，昨晚新收到" + added + "张。" +
+      (expired ? seatLabel(target) + "已离场，这些证据已失效。" : "");
+  }).join(" ");
 }
 
 export function checkRegistration(view, candidate) {
@@ -245,8 +275,9 @@ export function describeAuditState(context, topic) {
         "若手里只有一张，可让原持证人继续接收跟踪证据。") + "单次拘捕失败也有多种可能。";
   }
   if (subject === "outcome") {
-    const last = round.outcomes.findLast(({ kind, day, target }) => (!intent.kind || kind === intent.kind) &&
-      (!intent.target || target === intent.target) && (!intent.day || day === intent.day));
+    const last = round.outcomes.findLast((row) => (!intent.kind || row.kind === intent.kind) &&
+      (!intent.target || (row.kind === "intel" ? intelTargets(row).includes(intent.target) : row.target === intent.target)) &&
+      (!intent.day || row.day === intent.day));
     if (last) return describeOutcome(view, last);
     return view.day === 1 ? "第一夜还未开始，首日只有个人技能登记。" : "我可见的裁判记录里没有这项行动的结果。";
   }
@@ -256,8 +287,9 @@ export function describeAuditState(context, topic) {
   if (subject === "proposal" && intent.action) {
     const { action } = intent;
     const proposed = describeAction(view, action);
-    if (round.proposal?.kind === action.kind && round.proposal.target === action.target &&
-        (!action.member || round.proposal.member === action.member)) return "已把" + discussion + "记为今天的草案，等正式提交。";
+    if (sameDayAction(round.proposal, { ...action, member: action.member ?? round.proposal?.member })) {
+      return "已把" + discussion + "记为今天的草案，等正式提交。";
+    }
     return "收到建议，" + proposed + "。" + (discussion ? "目前草案仍是" + discussion + "。" :
       round.decisionMaker === view.self.id ? "我会在拍板前核对这个方案。" :
         round.decisionMaker ? "今天由" + seatLabel(round.decisionMaker) + "拍板。" : "目前没有在岗决策者。");
@@ -269,8 +301,11 @@ export function describeAuditState(context, topic) {
 
 export function describeAction(view, action) {
   if (!action) return "";
+  if (action.kind === "intel") {
+    return "查" + intelTargets(action).map(seatLabel).join("、") +
+      (view.intelBasis === "behavior" ? "上一夜有无违法行为" : "上一夜结束时是否持有【违法】");
+  }
   const target = seatLabel(action.target);
-  if (action.kind === "intel") return "查" + target + (view.intelBasis === "behavior" ? "上一夜有无违法行为" : "上一夜结束时是否持有【违法】");
   if (action.kind === "follow") return "跟踪" + target + (action.member ? "，由" + seatLabel(action.member) + "接收证据" : "");
   return (action.member ? "派" + seatLabel(action.member) : "") + "拘捕" + target;
 }
@@ -285,10 +320,16 @@ function describeOutcome(view, row) {
   const action = describeAction(view, row);
   const result = { blocked: "裁判返回未能执行，具体原因未公布", pending: "正在处理", rescued: "目标被营救", executed: "已执行" };
   const dawn = row.dawn ? "，本次拘捕由破晓生效" : "";
-  const notice = row.status === "executed" && view.inbox.findLast((entry) => entry.day === row.day && entry.target === row.target &&
-    (row.kind === "intel" && entry.kind === "intel" || row.kind === "follow" && row.member === view.self.id &&
-      (entry.kind === "evidence" || entry.kind === "follow") && typeof entry.found === "boolean"));
-  return "第" + row.day + "天提交的行动是" + action + "。" + result[row.status] + dawn + "。" + (notice ? notice.text : "");
+  const notices = [];
+  if (row.status === "executed" && row.kind === "intel") {
+    const targets = intelTargets(row);
+    notices.push(...view.inbox.filter((entry) => entry.day === row.day && entry.kind === "intel" && targets.includes(entry.target)));
+  } else if (row.status === "executed" && row.kind === "follow" && row.member === view.self.id) {
+    const receipt = view.inbox.findLast((entry) => entry.day === row.day && entry.target === row.target &&
+      (entry.kind === "evidence" || entry.kind === "follow") && typeof entry.found === "boolean");
+    if (receipt) notices.push(receipt);
+  }
+  return "第" + row.day + "天提交的行动是" + action + "。" + result[row.status] + dawn + "。" + notices.map((entry) => entry.text).join("");
 }
 
 export function decisionRevision(context) {

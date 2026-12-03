@@ -5,7 +5,7 @@ import { advance, applyChoice, chatExportScope, createMatch, viewFor } from "./m
 import { callModel, fallback, playable } from "./agents.js";
 import { flushEvidenceDiagnostics } from "./diagnostics.js";
 import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAuditState,
-  rememberDiscussion, reviewTactics, roleProfiles, roundFacts } from "./strategy.js";
+  newEvidenceReport, rememberDiscussion, reviewTactics, roleProfiles, roundFacts, sameDayAction } from "./strategy.js";
 
 const make = () => createMatch(botNames, 252741, 0);
 const speech = (game, mind, channel, text, more = {}) => {
@@ -253,6 +253,9 @@ test("6DUPFS replay corrects a false withdrawal and records the actual holder of
   advance(game, game.until);
   assert.deepEqual(viewFor(game, 1).cards, [{ target: 4, source: "群众调查", day: 1 }]);
   assert.deepEqual(viewFor(game, 2).cards, [{ target: 7, source: "跟踪", day: 2 }]);
+  assert.match(newEvidenceReport(game, 1), /1张针对4号的证据，昨晚新收到1张/);
+  assert.match(newEvidenceReport(game, 2), /1张针对7号的证据，昨晚新收到1张/);
+  assert.equal(newEvidenceReport(game, 3), "");
   assert(!Object.hasOwn(viewFor(game, 3), "evidenceEvents"));
 
   const writes = [];
@@ -272,12 +275,54 @@ test("6DUPFS replay corrects a false withdrawal and records the actual holder of
   assert.equal(writes[1][3], writes[2][3]);
 });
 
+test("new evidence is reported as a gain plus the available count for each target", () => {
+  const game = replay();
+  game.day = 3;
+  game.evidence = [{ target: 4, holder: 5, day: 1, receivedDay: 1 },
+    { target: 4, holder: 5, day: 1, receivedDay: 2 }, { target: 7, holder: 5, day: 2, receivedDay: 2 }];
+  game.players[6].status = "escaped";
+  const text = newEvidenceReport(game, 5);
+  assert.match(text, /2张针对4号的证据，昨晚新收到1张/);
+  assert.match(text, /1张针对7号的证据，昨晚新收到1张。7号已离场/);
+  game.day++;
+  assert.equal(newEvidenceReport(game, 5), "");
+});
+
+test("the director's dual-intel draft, model options and last outcome agree", async (t) => {
+  const game = replay();
+  advance(game, game.until);
+  advance(game, game.until);
+  advance(game, game.until);
+  game.players[0].suspendedThrough = game.day;
+  const targets = [4, 6];
+  const view = viewFor(game, 5, game.until);
+  const context = { view, purpose: "dayAction", round: roundFacts(view, {}), threads: { public: [], audit: [] } };
+  assert.deepEqual(auditIntent(view, [{ actor: 1, text: "今天建议情报查4号和6号。" }]).action, { kind: "intel", target: 4, targets });
+  t.mock.method(globalThis, "fetch", async (_, request) => {
+    const packet = JSON.parse(JSON.parse(request.body).messages[1].content);
+    assert.equal(packet.actionOptions.intelMaxTargets, 2);
+    assert.deepEqual(packet.actionOptions.members, { arrest: [5, 9], follow: [5, 9] });
+    return Response.json({ choices: [{ message: { content: '{"kind":"intel","targets":[4,6]}' } }] });
+  });
+  const result = await callModel({ DASHSCOPE_API_KEY: "test-key" }, context);
+  const action = playable(context, result.choice);
+  assert.deepEqual(action, { kind: "intel", target: 4, targets, type: "dayAction" });
+  assert(sameDayAction(action, { kind: "intel", targets: [6, 4] }));
+  assert(!sameDayAction(action, { kind: "intel", targets: [4, 5] }));
+  assert(applyChoice(game, 5, action, game.until));
+  const receipt = describeAuditState(speech(game, {}, "audit", "此前查6号的结果怎么样？", { seat: 5 }));
+  assert.match(receipt, /查4号、6号上一夜结束时是否持有【违法】。已执行/);
+  assert.match(receipt, /4 号持有【违法】.*6 号未持有【违法】/);
+});
+
 test("an operator gets only the current skill window and the actual price of affordable actions", async (t) => {
   const game = replay();
   const env = { DASHSCOPE_API_KEY: "test-key" };
   const packets = [];
   t.mock.method(globalThis, "fetch", async (_, options) => {
-    const packet = JSON.parse(JSON.parse(options.body).messages[1].content);
+    const [system, user] = JSON.parse(options.body).messages;
+    const packet = JSON.parse(user.content);
+    if (packet.phase === "prelude") assert.match(system.content, /只返回对应的 JSON 对象.*\{"kind":"hold"\}/);
     packets.push(packet.actionOptions);
     return Response.json({ choices: [{ message: { content: '{"kind":"hold"}' } }] });
   });
@@ -288,7 +333,14 @@ test("an operator gets only the current skill window and the actual price of aff
   assert.deepEqual(packets.pop(), { kinds: ["survey", "blockade", "hold"] });
   await callModel(env, { purpose: "prelude", view: viewFor(game, 4) });
   assert.deepEqual(packets.pop(), { kinds: ["favor", "hold"] });
-  assert(applyChoice(game, 4, { type: "prelude", kind: "favor" }, game.opened));
+  const prelude = { purpose: "prelude", view: viewFor(game, 4) };
+  assert.equal(playable(prelude, { action: "favor" }, (reason, correction) => {
+    assert.equal(reason, "invalid_action");
+    assert.match(correction, /\{"kind":"favor"\}/);
+    assert.doesNotMatch(correction, /\{"kind":"order"\}/);
+    return null;
+  }), null);
+  assert(applyChoice(game, 4, playable(prelude, { kind: "favor" }), game.opened));
   advance(game, game.until);
   game.players[6].money = 400;
   const regular = { purpose: "night", view: viewFor(game, 7) };

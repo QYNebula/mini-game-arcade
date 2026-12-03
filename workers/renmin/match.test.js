@@ -158,6 +158,96 @@ test("intel finds an idle corrupt player's night card and only audit seats recei
   assert(!Object.hasOwn(game.public.find((note) => note.kind === "intel"), "found"));
 });
 
+test("one intel submission checks two distinct seats against the same night snapshot", () => {
+  const game = make();
+  const chief = role(game, "director");
+  const chair = role(game, "chair");
+  const worker = role(game, "worker");
+  advance(game, due(game));
+  submit(game, worker, { type: "prelude", kind: "blockade" }, game.opened);
+  advance(game, due(game));
+  finishRegular(game);
+  assert(worker.illegal);
+  for (const targets of [[chair.id, chair.id], [], [chair.id, worker.id, chief.id], [chair.id, 99]]) {
+    assert(!applyChoice(game, chief.id, { type: "dayAction", kind: "intel", targets }, due(game)));
+    assert.equal(game.phase, "day");
+  }
+  const targets = [chair.id, worker.id];
+  submit(game, chief, { type: "dayAction", kind: "intel", targets }, due(game));
+  const history = game.auditHistory.filter((row) => row.type === "dayAction");
+  assert.equal(history.length, 1);
+  assert.deepEqual(history[0].targets, targets);
+  for (const player of game.players) {
+    const results = viewFor(game, player.id).inbox.filter(({ kind }) => kind === "intel");
+    assert.deepEqual(results.map(({ target, night, found }) => [target, night, found]),
+      faction(player) === "audit" ? [[chair.id, 1, true], [worker.id, 1, false]] : []);
+  }
+  const notices = game.public.filter((note) => note.kind === "intel");
+  assert.equal(notices.length, 1);
+  assert.deepEqual(notices[0].targets, targets);
+  assert(!Object.hasOwn(notices[0], "found"));
+});
+
+test("a valid night order blocks the entire two-seat intel action", () => {
+  const game = make();
+  const political = role(game, "political");
+  const director = role(game, "director");
+  advance(game, due(game));
+  const context = { view: viewFor(game, political.id), purpose: "prelude" };
+  submit(game, political, playable(context, { kind: "order" }), game.opened);
+  advance(game, due(game));
+  finishRegular(game);
+  const targets = [political.id, role(game, "chair").id];
+  submit(game, director, { type: "dayAction", kind: "intel", targets }, due(game));
+  assert.deepEqual(game.auditHistory.at(-1).targets, targets);
+  assert.equal(game.auditHistory.at(-1).status, "blocked");
+  assert(!game.public.some(({ kind }) => kind === "intel"));
+  for (const officer of game.players.filter((player) => faction(player) === "audit")) {
+    assert(!game.inbox[officer.id].some(({ kind }) => kind === "intel"));
+    assert.deepEqual(game.inbox[officer.id].filter(({ kind }) => kind === "failed").map(({ text }) => text),
+      ["本次情报未能执行。"]);
+  }
+});
+
+test("only on-duty officers may be assigned, and a valid follow survives a later framing", () => {
+  const game = make();
+  const chief = role(game, "director");
+  const investigator = role(game, "investigator");
+  const secretary = role(game, "secretary");
+  const chair = role(game, "chair");
+  openRegular(game);
+  finishRegular(game, { chair: { kind: "frame", target: investigator.id } });
+  assert.equal(viewFor(game, chief.id).seats[investigator.id - 1].onDuty, false);
+  const context = { view: viewFor(game, chief.id), purpose: "dayAction" };
+  for (const kind of ["arrest", "follow"]) {
+    const action = { type: "dayAction", kind, target: chair.id, member: investigator.id };
+    assert(!applyChoice(game, chief.id, action, due(game)));
+    assert.equal(playable(context, action), null);
+    assert.equal(game.phase, "day");
+  }
+  submit(game, chief, { type: "dayAction", kind: "follow", target: chair.id, member: secretary.id }, due(game));
+  advance(game, due(game));
+  finishRegular(game, { chair: { kind: "frame", target: secretary.id } });
+  assert.equal(viewFor(game, secretary.id).self.suspended, true);
+  assert.equal(viewFor(game, secretary.id).cards.filter((card) => card.target === chair.id).length, 1);
+});
+
+test("in-progress rooms can still use their original one-seat intel and follow rules", () => {
+  const game = make();
+  delete game.auditRules;
+  const chief = role(game, "director");
+  const investigator = role(game, "investigator");
+  const chair = role(game, "chair");
+  openRegular(game);
+  finishRegular(game, { chair: { kind: "frame", target: investigator.id } });
+  assert.equal(viewFor(game, chief.id).auditRules.intelLimit, 1);
+  assert(!applyChoice(game, chief.id, { type: "dayAction", kind: "intel", targets: [chair.id, investigator.id] }, due(game)));
+  const follow = { type: "dayAction", kind: "follow", target: chair.id, member: investigator.id };
+  assert.deepEqual(playable({ view: viewFor(game, chief.id), purpose: "dayAction" }, follow), follow);
+  submit(game, chief, follow, due(game));
+  assert.equal(game.follow.holder, investigator.id);
+});
+
 test("dawn effects change the next night's snapshot, not the night that just ended", () => {
   const game = make();
   const chief = role(game, "director");
@@ -198,6 +288,7 @@ test("framing an audit seat renews suspension without creating a card", () => {
 
 test("a room started before rollout keeps its original framing and intel adjudication", () => {
   const game = make();
+  delete game.auditRules;
   delete game.nightCards;
   game.attempts = [];
   const director = role(game, "director");

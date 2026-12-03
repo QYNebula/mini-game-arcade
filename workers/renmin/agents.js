@@ -1,6 +1,6 @@
-import { auditTargetAllowed, dayActions, nightActions, playerAlias, roles, skillActions } from "../../games/renmin/online/catalog.js";
+import { auditMembers, auditTargetAllowed, dayActions, intelLimit, nightActions, playerAlias, roles, skillActions } from "../../games/renmin/online/catalog.js";
 import { describeSentInput } from "./diagnostics.js";
-import { legacyRulings, rulebook, rulebookVersion } from "./rulebook.js";
+import { roomRulings, rulebook, rulebookVersion } from "./rulebook.js";
 import { auditIntent, checkProposal, checkRegistration, describeAction, describeAuditState, describeRuleState,
   outsideTeamDm, roleProfiles, teamConversation } from "./strategy.js";
 
@@ -25,10 +25,6 @@ const rulesByFaction = {
 
 const edition = "《人民的名义》联机规则书 " + rulebookVersion;
 const ruleLines = (rules) => rules.map(([label, detail]) => label + "　" + detail);
-const previousEdition = [
-  "本房间已在上一版规则下开局。以本局的裁判回执及以下两条为准。",
-  ...ruleLines(legacyRulings),
-].join("\n");
 
 function governingRules({ view, purpose }) {
   const side = roles[view.self.role].faction;
@@ -37,7 +33,9 @@ function governingRules({ view, purpose }) {
     const { title, rules } = rulebook[topic];
     return [title, ...ruleLines(rules)];
   });
-  return [seatInstructions, edition, ...chapters, ...(view.intelBasis === "behavior" ? [previousEdition] : [])].join("\n");
+  const previous = roomRulings(view);
+  return [seatInstructions, edition, ...chapters,
+    ...(previous.length ? ["本房间沿用开局时的规则，以下条款在本局优先。", ...ruleLines(previous)] : [])].join("\n");
 }
 
 const writingRulebook = [edition, ...ruleLines(rulebook.chat.rules)].join("\n");
@@ -117,7 +115,7 @@ function claims(view, threads) {
       const privateThread = "dm:" + Math.min(seat.id, view.self.id) + ":" + Math.max(seat.id, view.self.id);
       const claimed = [...(threads.audit || []), ...(threads[privateThread] || [])].filter((line) => line.actor === seat.id);
       for (const line of claimed.sort((a, b) => a.sent - b.sent)) {
-        for (const [, number, target] of line.text.matchAll(/(?:有|持有|掌握)\s*(?:([1-9一二两三四])\s*张)?(?:指向|针对)\s*([1-9])\s*号(?:的证据|的牌|证据)?/g)) {
+        for (const [, number, target] of line.text.matchAll(/(?:有|持有|掌握)\s*(?:([0-9]{1,2}|[一二两三四])\s*张)?(?:指向|针对)\s*([1-9])\s*号(?:的证据|的牌|证据)?/g)) {
           const count = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4 }[number] || Number(number ?? 1);
           totals.set(Number(target), count);
         }
@@ -141,17 +139,18 @@ function auditDecision(view, threads, targets) {
   candidates.sort((a, b) => b.count - a.count || b.target - a.target);
   if (candidates.length) return { kind: "arrest", target: candidates[0].target, member: candidates[0].member };
 
-  const target = [...targets].sort((a, b) => {
+  const [target, second] = [...targets].sort((a, b) => {
     const score = (seat) => Math.min(8, suspicion(view, seat)) +
       (known.some((entry) => entry.target === seat.id && entry.count === 1) ? 5 : 0) -
       (known.some((entry) => entry.target === seat.id && entry.count >= 2) ? 6 : 0);
     return score(b) - score(a);
-  })[0];
+  });
   if (!target) return { kind: "intel", target: view.self.id };
   if (view.public.some((line) => line.kind === "blockade" && line.day === view.day) ||
       view.inbox.some((line) => line.kind === "warning" && line.text.includes("突袭误抓") && view.day - line.day <= 2) ||
       view.inbox.some((line) => line.action === "follow" && line.kind === "failed" && line.day === view.day - 1)) {
-    return { kind: "intel", target: target.id };
+    return { kind: "intel", target: target.id,
+      ...(second && (view.auditRules?.intelLimit ?? intelLimit) > 1 ? { targets: [target.id, second.id] } : {}) };
   }
   const member = known.filter((entry) => entry.target === target.id).sort((a, b) => b.count - a.count)[0]?.member || view.self.id;
   return { kind: "follow", target: target.id, member };
@@ -446,30 +445,39 @@ export function playable(context, response, reject = () => null) {
   if (purpose === "dayAction") {
     const proposal = checkProposal(view, response.kind === "confirm" ? context.round?.proposal : response);
     const reason = Number.isSafeInteger(response.reasonMessage) && context.threads?.audit?.find((row) => row.id === response.reasonMessage);
-    return proposal ? { ...proposal, type: purpose, ...(reason ? { reasonMessage: reason.id } : {}) } : reject("invalid_action");
+    return proposal ? { ...proposal, type: purpose, ...(reason ? { reasonMessage: reason.id } : {}) } :
+      reject("invalid_action", "按 actionOptions 选择。情报用 targets 填座位数字，拘捕和跟踪用 target 和允许的 member。");
   }
-  if (purpose === "auditSkill") return checkRegistration(view, response) || reject("invalid_action");
+  if (purpose === "auditSkill") return checkRegistration(view, response) ||
+    reject("invalid_action", '用 kind 填可用技能代号或返回 {"kind":"hold"}，目标用 target 填数字。');
   const { kind } = response;
-  if (typeof kind !== "string") return reject("invalid_action");
-  const target = Number.isInteger(response.target) && response.target >= 1 && response.target <= 9 ? response.target : undefined;
-  const offered = {
-    prelude: view.prelude,
-    night: view.night,
-  }[purpose];
-  if (!offered?.includes(kind)) return reject("invalid_action");
+  const options = actionOptions(context);
+  const correction = purpose === "prelude" ? preludeResponse(options.kinds) : undefined;
+  if (!options?.kinds.includes(kind)) return reject("invalid_action", correction);
   const choices = purpose === "prelude" ? skillActions : nightActions;
-  if (choices[kind]?.target && (!target || view.seats[target - 1]?.status !== "active" ||
-      purpose === "night" && view.self.id === target)) return reject("invalid_action");
-  return { type: purpose, kind, target, deliver: response.deliver === true };
+  if (choices[kind].target && !options.targets.includes(response.target)) return reject("invalid_action", correction);
+  if (kind === "survey" && response.deliver !== undefined && typeof response.deliver !== "boolean") {
+    return reject("invalid_action", correction);
+  }
+  return { type: purpose, kind, ...(choices[kind].target ? { target: response.target } : {}), deliver: response.deliver === true };
 }
 
 const instructions = {
-  auditSkill: "在 actionOptions.kinds 选自己的白天技能，或用 hold 保存次数。突袭和黑客的 target 从 actionOptions.targets 选择。",
-  dayAction: "你是今天的拍板者。读最新裁判记录、阵营讨论和 discussionNotes。当前草案仍合理就填 kind=confirm。有新论据时从 actionOptions.kinds 改选 kind，再填对应 target 和所需的 member。arrest 是持证执行人，follow 是证据接收人。如果因纪检群一条消息改案，可填该消息的 reasonMessage（消息 id）。",
-  prelude: "从 actionOptions.kinds 选前置技能。umbrella 须从 targets 选 target。survey 可填 deliver=true 表示次晨移交。hold 跳过。",
+  auditSkill: '从 actionOptions.kinds 选择一个 kind。例 {"kind":"hold"} 保留次数。突袭和黑客须填整数 target，选自 actionOptions.targets。',
+  dayAction: "你是今天的拍板者。读最新裁判记录、阵营讨论和 discussionNotes。当前草案仍合理就填 kind=confirm。有新论据时从 actionOptions.kinds 改选 kind。intel 用 targets 传一至 intelMaxTargets 个不同座位号码；arrest 和 follow 用 target 指定目标，用 member 指定执行人或收证人。如果因纪检群一条消息改案，可填该消息的 reasonMessage（消息 id）。",
   night: "在 actionOptions.kinds 中选 kind，costs 是本席当夜实际费用。frame 和 remove 要从 targets 选 target。escapeEstimate.portable 是成功出逃时可带走的金额。hold 跳过。",
   rescue: "决定是否营救。返回 use=true 或 use=false。发动会公开你的身份，整局一次。",
 };
+
+function preludeResponse(kinds) {
+  const formats = kinds.map((kind) => {
+    if (kind === "umbrella") return '{"kind":"umbrella","target":座位数字}';
+    if (kind === "survey") return '{"kind":"survey","deliver":true}';
+    return JSON.stringify({ kind });
+  });
+  return "选择一项夜间前置技能，只返回对应的 JSON 对象。可用格式为 " + formats.join(" 或 ") +
+    "。hold 表示跳过。umbrella 的 target 必须选自 actionOptions.targets。survey 的 deliver 填 true 则天亮自动移交，填 false 则保留。";
+}
 
 const speechTasks = {
   team: "在本阵营群或同阵营私信里直接参与讨论。读 incoming 的完整论证，指出哪部分有依据、哪里有另一种解释、下一步怎么做。你可以同意、反对、部分采纳或提出新选择。区分裁判记录、队友报告和你的推断。没有看到具体身份的席位只用号码称呼。text 写一到三句自然中文，不用重复整个输入；可填简短 note 记录这个判断及依据，留给本席拍板或行动时参考。无人等回复且没有新内容可给 move=quiet。",
@@ -481,9 +489,9 @@ function actionOptions({ view, purpose, round }) {
     const kinds = Object.keys(dayActions).filter((kind) => view.seats.some((seat) => auditTargetAllowed(kind, seat)));
     const targets = Object.fromEntries(kinds.map((kind) => [kind, view.seats.filter((seat) => auditTargetAllowed(kind, seat))
       .map((seat) => seat.id)]));
-    const audit = view.seats.filter((seat) => seat.status === "active" && knownSide(seat) === "audit");
     return { kinds: round?.proposal ? [...kinds, "confirm"] : kinds, targets,
-      members: { arrest: audit.filter((seat) => seat.onDuty).map((seat) => seat.id), follow: audit.map((seat) => seat.id) } };
+      intelMaxTargets: view.auditRules?.intelLimit ?? intelLimit,
+      members: { arrest: auditMembers(view, "arrest").map((seat) => seat.id), follow: auditMembers(view, "follow").map((seat) => seat.id) } };
   }
   if (purpose === "auditSkill") {
     return { kinds: ["hold", view.auditSkill],
@@ -529,11 +537,13 @@ function modelMessages(context) {
   }
 
   const self = { ...view.self, title: roles[view.self.role].name, ability: roles[view.self.role].detail };
-  let task = instructions[purpose];
+  const options = actionOptions(context);
+  let task = purpose === "prelude" ? preludeResponse(options.kinds) : instructions[purpose];
   if (purpose === "speech") {
     task = context.outreach ? speechTasks.outreach : speechTasks.team;
     if (mayDraft(context)) {
-      task += "新论据改变计划时可另填 proposal，含 kind、target 和需要时的 member。保留现有草案时省略 proposal。确实需要撤回时填 proposal=null，并在 withdrawReason 写明战术理由。text 解释判断，裁判会显示实际草案。";
+      task += "新论据改变计划时可另填 proposal。情报用 kind=intel 和 targets 座位号数组，最多 " + (view.auditRules?.intelLimit ?? intelLimit) +
+        " 席。拘捕或跟踪用 kind、target 和 member。保留现有草案时省略 proposal。确实需要撤回时填 proposal=null，并在 withdrawReason 写明战术理由。text 解释判断，裁判会显示实际草案。";
     }
     if (context.tactical) {
       task += "如果明确接受了对你本人的技能建议，可额外填 registration，字段 kind 和必要的 target。它必须符合 intent.registration，实际登记由程序核验。";
@@ -548,7 +558,7 @@ function modelMessages(context) {
     })),
     ownEvidence: view.cards, officialNotices, privateNotices: view.inbox.slice(-16),
     knownFollowTarget: view.followed, custody: view.detention,
-    auditSkill: view.auditSkill ?? undefined, actionOptions: actionOptions(context),
+    auditSkill: view.auditSkill ?? undefined, actionOptions: options,
     escapeEstimate: view.escapeEstimate ?? undefined,
     ownPriorChoices: memory?.choices, ownSuspicions: memory?.reads, discussionNotes: memory?.notes, ownRemarks, threads,
   };
@@ -556,7 +566,8 @@ function modelMessages(context) {
   const ruling = round && view.phase === "day" ? "\n当轮裁判状态。 " + describeRuleState(context) : "";
   const correction = context.correction ? "\n裁判已核对你的上一次回复。 " + context.correction +
     " 请以此为准，读回原问题并重新判断。" : "";
-  return [{ role: "system", content: governingRules(context) + openingReminder + ruling + correction + extra },
+  const format = purpose === "prelude" ? "\n" + task : "";
+  return [{ role: "system", content: governingRules(context) + openingReminder + ruling + correction + extra + format },
     { role: "user", content: JSON.stringify(situation) }];
 }
 

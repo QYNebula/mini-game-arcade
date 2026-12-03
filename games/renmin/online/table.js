@@ -1,5 +1,5 @@
-import { auditTargetAllowed, dayActions, factions, goal, nightActions, roles, skillActions, statusLabels, timing } from "./catalog.js";
-import { legacyRulings, rulebook, rulebookVersion } from "./rulebook.js";
+import { auditMembers, auditTargetAllowed, dayActions, factions, goal, nightActions, roles, skillActions, statusLabels, timing } from "./catalog.js?v=5";
+import { roomRulings, rulebook, rulebookVersion } from "./rulebook.js?v=5";
 
 const endpoint = location.origin;
 const gameKey = "renmin";
@@ -403,22 +403,39 @@ function auditControls(match, targets) {
 }
 
 function dayControls(match, targets) {
-  const section = group("纪检常规行动", "确认后占用当日次数，行动处理完即入夜。");
+  const dualIntel = match.auditRules?.intelLimit === 2;
+  const section = group("纪检常规行动", dualIntel ? "情报一次可查两席。提交后用掉当日行动，处理完即入夜。" :
+    "提交后用掉当日行动，处理完即入夜。");
   const kind = pickField("行动", Object.entries(dayActions).map(([id, action]) => [id, action.label + " · " + action.time]));
   const target = pickField("目标", []);
-  const members = targets.filter((seat) => roles[seat.role]?.faction === "audit");
-  const member = pickField("纪检成员", members.map((seat) => [seat.id, labelForSeat(seat)]), match.self.id);
+  const extra = pickField("第二个目标（可选）", []);
+  const member = pickField("纪检成员", [], match.self.id);
+  const updateExtra = () => {
+    setOptions(extra.select, [["", "不另查"], ...targets.filter((seat) => seat.id !== Number(target.select.value))
+      .map((seat) => [seat.id, labelForSeat(seat)])]);
+  };
   const update = () => {
-    setOptions(target.select, targets.filter((seat) => auditTargetAllowed(kind.select.value, seat))
+    const action = kind.select.value;
+    setOptions(target.select, targets.filter((seat) => auditTargetAllowed(action, seat))
       .map((seat) => [seat.id, labelForSeat(seat)]));
-    member.wrapper.hidden = kind.select.value === "intel";
-    member.wrapper.firstChild.textContent = kind.select.value === "arrest" ? "指派执行拘捕" : "指定证据接收人";
+    extra.wrapper.hidden = action !== "intel" || !dualIntel;
+    if (!extra.wrapper.hidden) updateExtra();
+    member.wrapper.hidden = action === "intel";
+    if (!member.wrapper.hidden) {
+      setOptions(member.select, auditMembers(match, action).map((seat) => [seat.id, labelForSeat(seat)]),
+        member.select.value || match.self.id);
+      member.wrapper.firstChild.textContent = action === "arrest" ? "指派执行拘捕" : "指定跟踪与取证";
+    }
   };
   kind.select.addEventListener("change", update);
+  target.select.addEventListener("change", updateExtra);
   update();
-  formFor(section, [kind.wrapper, target.wrapper, member.wrapper], "提交当天行动", () => dispatch({
-    type: "dayAction", kind: kind.select.value, target: Number(target.select.value), member: Number(member.select.value),
-  }));
+  formFor(section, [kind.wrapper, target.wrapper, extra.wrapper, member.wrapper], "提交当天行动", () => {
+    const choice = { type: "dayAction", kind: kind.select.value, target: Number(target.select.value) };
+    if (choice.kind !== "intel") choice.member = Number(member.select.value);
+    else if (dualIntel && extra.select.value) choice.targets = [choice.target, Number(extra.select.value)];
+    dispatch(choice);
+  });
   return section;
 }
 
@@ -696,8 +713,9 @@ function ruleText() {
   const once = [
     ["开局与讨论", "真人先到先得选角色。九席填满后由房主开局，其余座位随机发牌。纪检和反派各自认识开局队友。首日讨论从两分钟起算，结束后自动入夜。之后从五分钟起算，到点局长可拍板或继续讨论。每位在场真人每天可在倒计时结束前为全体加时一分钟。局长离场或停职时依次由侦查处长、省委书记代理。无人能拍板时倒计时结束自动入夜。"],
     ["发言与证据", "白天可发公屏、阵营群和私信，夜里只读。点其他玩家的座位即可私信。证据只指向一人，放在持有人判定区。高官需同一位在岗执行人本人持有两张。"],
-    ["白天行动", (room?.match?.intelBasis === "behavior" ? "本局按开局规则查询上一夜实际违法行为。纪检被栽赃后会在停职期间显示临时牌。" :
-      dayActions.intel.detail + "纪检被栽赃只会停职。") + "拘捕、跟踪和突袭只可选择在场的非纪检玩家。拘捕指定执行人，跟踪指定取证人并封锁当晚口岸。黑客可监听纪检，并查当夜实际发生的行为。提交常规行动即用掉当天次数。纪检技能随提交或自动入夜锁定，未选择按跳过。"],
+    ["白天行动", (room?.match?.intelBasis === "behavior" ? "本局的情报查询一席上一夜实际违法行为。纪检被栽赃后会在停职期间显示临时牌。" :
+      (room?.match?.auditRules?.intelLimit === 1 ? "本局情报一次查一席上一夜结束时是否持有【违法】。" : dayActions.intel.detail) +
+      "纪检被栽赃只会停职。") + "拘捕、跟踪和突袭只可选择在场的非纪检玩家。拘捕指定执行人，跟踪指定取证人并封锁当晚口岸。黑客可监听纪检，并查当夜实际发生的行为。提交常规行动即用掉当天次数。纪检技能随提交或自动入夜锁定，未选择按跳过。"],
     ["夜间结算", "先到账，再执行突袭、黑客。反派和中间人有三十秒选技能，反派有九十秒选常规行动。先判栽赃，再统一结算除掉，最后判出逃。栽赃三百万，除掉五百万，出逃三百万。"],
     ["胜利条件", "场上无纪检以外带违法的待拘捕对象时，纪检方获胜。反派成功出逃的实带资产累计 " +
       goal.toLocaleString("en-US") + " 万，或纪检全员身亡，即获胜。"],
@@ -731,7 +749,6 @@ function renderRulebook() {
   const version = $("rulebook-version");
   version.dateTime = rulebookVersion;
   version.textContent = rulebookVersion;
-  $("rulebook-legacy").append(element("h4", "", "本局沿用开局时的规则"), ...rulebookParagraphs(legacyRulings));
   const directory = $("rulebook-directory-title");
   for (const [key, chapter] of Object.entries(rulebook)) {
     const heading = element("h4", "", chapter.title);
@@ -751,9 +768,11 @@ function renderRulebook() {
 
 function showRules(full) {
   if (full && !$("rulebook-chapters").firstChild) renderRulebook();
+  const previous = roomRulings(room?.match);
+  $("rulebook-legacy").replaceChildren(element("h4", "", "本局沿用开局时的规则"), ...rulebookParagraphs(previous));
   show("rules-content", !full);
   show("rulebook", full);
-  show("rulebook-legacy", room?.match?.intelBasis === "behavior");
+  show("rulebook-legacy", previous.length > 0);
   $("rules-quick").setAttribute("aria-pressed", String(!full));
   $("rules-full").setAttribute("aria-pressed", String(full));
   $("rules-scroll").scrollTop = 0;
