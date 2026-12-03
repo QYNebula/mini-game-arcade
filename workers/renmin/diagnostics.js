@@ -26,6 +26,18 @@ export function purgeDiagnostics(database, now) {
   return database.prepare("DELETE FROM ai_diagnostics WHERE at_ms < ?").bind(now - oneDay).run();
 }
 
+export function flushEvidenceDiagnostics(ctx, database, room) {
+  const match = room.match;
+  if (!match?.game.evidenceEvents?.length) return;
+  for (const { card, target, holder, source, from, day, phase, stage } of match.game.evidenceEvents) {
+    writeDiagnostic(ctx, database, {
+      room: room.code, match: match.id, trace: match.id + "/evidence/" + card, job: 0,
+      seat: holder, day, phase, stage, part: "evidence", channel: null,
+    }, from ? "evidence_transferred" : "evidence_awarded", { card, target, holder, source, from });
+  }
+  delete match.game.evidenceEvents;
+}
+
 const knownChannel = /^(?:public|audit|corrupt|dm:[1-9]:[1-9])$/;
 
 function roomMessage(row) {
@@ -52,6 +64,8 @@ export function describeSentInput(body) {
     model, chat,
     channels: [...new Set(messagesUsed.map((row) => row.channel))].sort(),
     publicCount: new Set(messagesUsed.filter((row) => row.channel === "public").map((row) => row.id)).size,
+    actionOptions: packet.actionOptions?.kinds,
+    auditRules: packet.round?.rules,
     sources: {
       publicNotices: (packet.officialNotices || []).map(({ day, kind }) => ({ day, kind })),
       privateNotices: (packet.privateNotices || []).map(({ day, kind }) => ({ day, kind })),

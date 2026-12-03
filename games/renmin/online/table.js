@@ -256,10 +256,10 @@ function renderChat(scrollDown = false) {
   const saved = [...(histories.get(channel)?.values() ?? [])].sort((a, b) => a.id - b.id);
   $("chat-lines").replaceChildren(...saved.map((record) => {
     const row = element("div", "message-row");
-    row.append(element("div", "message-seat", record.actor));
+    row.append(element("div", "message-seat", record.actor === 0 ? "裁" : record.actor));
     const content = element("div");
     const meta = element("div", "message-meta");
-    const name = match.seats[record.actor - 1]?.name || "玩家";
+    const name = record.actor === 0 ? "裁判" : match.seats[record.actor - 1]?.name || "玩家";
     meta.append(element("strong", "", name), element("span", "", "第 " + record.day + " 天"));
     content.append(meta, element("p", "message-content", record.text));
     row.append(content);
@@ -583,9 +583,9 @@ function openChatExport() {
 function receiveChatExport(data) {
   if (!chatExport || data.match !== chatExport.match || data.offset !== chatExport.offset) return;
   for (const row of data.rows) {
-    const name = room.match.seats[row.actor - 1]?.name || "玩家" + row.actor;
+    const name = row.actor === 0 ? "裁判" : row.actor + " 号 " + (room.match.seats[row.actor - 1]?.name || "玩家");
     chatExport.lines.push("第 " + row.day + " 天 · " + channelName(row.channel) +
-      " · " + row.actor + " 号 " + name + "\n" + row.text);
+      " · " + name + "\n" + row.text);
   }
   chatExport.offset = data.next;
   if (data.next !== null) return requestChatExport();

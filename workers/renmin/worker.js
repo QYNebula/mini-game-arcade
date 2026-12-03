@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { playerAlias, roles } from "../../games/renmin/online/catalog.js";
 import { advance, applyChoice, channelFor, chatExportScope, createMatch, extendDiscussion, faction, find, live, nextTransition, viewFor } from "./match.js";
 import { callModel, configuredChatModel, configuredModel, fallback, modelAvailable, modelProvider, playable, roleplaySpeech, updateReads } from "./agents.js";
-import { purgeDiagnostics, traceFor, writeDiagnostic } from "./diagnostics.js";
+import { flushEvidenceDiagnostics, purgeDiagnostics, traceFor, writeDiagnostic } from "./diagnostics.js";
 import { budgetReason, dmKey, jobPriority, jobTime, publicLead, queueJob, queueOutreach, queuePublicNotice, queueReply, spoken } from "./discussion.js";
 import { rulebookVersion } from "./rulebook.js";
 import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAction, describeAuditState, outsideTeamDm, rememberDiscussion, reviewTactics, roundFacts } from "./strategy.js";
@@ -73,8 +73,13 @@ const budgetReached = new Set(["request_budget_reached", "action_budget_reserved
 
 function reviewChoice(context, data) {
   let reason;
-  const action = playable(context, data, (code) => { reason = code; return null; });
-  return { action, reason, reads: data?.reads };
+  let correction;
+  const action = playable(context, data, (code, factualReply) => {
+    reason = code;
+    correction = factualReply;
+    return null;
+  });
+  return { action, reason, correction, reads: data?.reads };
 }
 
 export default {
@@ -171,7 +176,7 @@ export class RenminRoom extends DurableObject {
         return { kind: "human", name: playerName(member), online: this.online(slot.id) };
       }),
       match: session && own ? {
-        id: session.id, ...viewFor(session.game, own),
+        id: session.id, ...viewFor(session.game, own, paused || Date.now()),
         ...(room.phase === "finished" && person.id === room.host ? { usage: { ...session.usage, limit: callLimit(this.env) } } : {}),
       } : null,
     };
@@ -272,7 +277,7 @@ export class RenminRoom extends DurableObject {
     if (room.phase !== "playing") return;
     const bots = game.players.filter((player) => live(player) && room.seats[player.id - 1]?.kind === "computer");
     if (game.phase === "day") {
-      const views = bots.map((player) => viewFor(game, player.id));
+      const views = bots.map((player) => viewFor(game, player.id, now));
       const audit = views.filter((view) => faction(view.self) === "audit");
       for (const [i, view] of audit.entries()) {
         if (game.day > 1 || i === 0) queueJob(match, view.self.id, "speech", now + 4000 + i * 1500, { channel: "audit" });
@@ -288,10 +293,10 @@ export class RenminRoom extends DurableObject {
       if (chief && game.day > 1) queueJob(match, chief.self.id, "dayAction", game.until);
     } else {
       for (const [i, player] of bots.entries()) {
-        const view = viewFor(game, player.id);
+        const view = viewFor(game, player.id, now);
         if (game.phase === "prelude" && view.prelude.length) queueJob(match, player.id, "prelude", now + 650 + i * 90);
         if (game.phase === "night" && view.night.length) queueJob(match, player.id, "night", now + 550 + i * 120);
-        if (view.detention?.canRescue) queueJob(match, player.id, "rescue", now + 350);
+        if (view.detention?.rescueOpen) queueJob(match, player.id, "rescue", now + 350);
       }
     }
   }
@@ -299,6 +304,7 @@ export class RenminRoom extends DurableObject {
   commit(room, recipients = null, broadcast = true) {
     const now = Date.now();
     this.syncJobs(room, now);
+    flushEvidenceDiagnostics(this.ctx, this.env.DIAGNOSTICS, room);
     this.ctx.storage.kv.put("room", room);
     const due = room.people.map((person) => person.until).filter(Boolean);
     if (room.phase === "playing" && !room.match.pausedAt) {
@@ -539,18 +545,18 @@ export class RenminRoom extends DurableObject {
     this.webSocketClose(socket, 1011);
   }
 
-  context(room, job) {
+  context(room, job, now) {
     const match = room.match;
     const game = match.game;
     const seat = job.seat;
-    const view = viewFor(game, seat);
+    const view = viewFor(game, seat, match.pausedAt || now);
     if (!view.self.alive || room.seats[seat - 1]?.kind !== "computer" || match.agents && match.agents[view.self.role] !== seat) return null;
     if (job.purpose === "speech" && (game.phase !== "day" || !job.outreach && !channelFor(game, seat, job.channel)) ||
         job.purpose === "auditSkill" && (!view.auditSkill || view.auditChoice) ||
-        job.purpose === "dayAction" && view.chief !== seat ||
+        job.purpose === "dayAction" && (view.chief !== seat || view.dayActionWindow !== "submit") ||
         job.purpose === "prelude" && !view.prelude.length ||
         job.purpose === "night" && !view.night.length ||
-        job.purpose === "rescue" && (!view.detention?.canRescue || view.detention.answered)) return null;
+        job.purpose === "rescue" && !view.detention?.rescueOpen) return null;
     const threads = { public: this.history(match, "public", undefined, 14) };
     const side = faction(view.self);
     const speech = job.purpose === "speech";
@@ -583,12 +589,12 @@ export class RenminRoom extends DurableObject {
       view, threads, purpose: job.purpose, channel: job.channel, plan: job.plan, incoming, ownRemarks,
       replyTo: reply?.actor ?? job.replyTo, mustReply: Boolean(reply && job.priority <= 2),
       memory, round, intent, tactical: reviewTactics(view, job, intent),
-      retry: job.retry, useQwen: job.useQwen, outreach: job.outreach, initiated: job.initiated,
+      retry: job.retry, correction: job.correction, useQwen: job.useQwen, outreach: job.outreach, initiated: job.initiated,
       notice: job.notice ? game.public.find((entry) => entry.id === job.notice) : undefined,
     };
   }
 
-  deliver(room, job, context, review, now) {
+  deliver(room, job, context, review, now, fallbackReason) {
     const match = room.match;
     const { action } = review;
     if (!action) return { outcome: "rejected", reason: review.reason };
@@ -596,18 +602,20 @@ export class RenminRoom extends DurableObject {
       let text = action.text;
       let prepared;
       if (action.tactics) {
-        const { proposal, registration } = action.tactics;
+        const { proposal, registration, withdrawReason } = action.tactics;
         if (registration && !applyChoice(match.game, job.seat, registration, now)) {
           return { outcome: "rejected", reason: "action_no_longer_available" };
         }
         const mind = agentMemory(match, job.seat, true);
         if (proposal) mind.proposal = { ...proposal, day: context.view.day };
         else if (proposal === null) delete mind.proposal;
-        const view = viewFor(match.game, job.seat);
+        const view = viewFor(match.game, job.seat, now);
         const updated = { ...context, view, round: roundFacts(view, mind) };
         text = [text, registration ? describeAuditState(updated, "skill") : "",
           proposal !== undefined ? describeAuditState(updated, "current") : ""].filter(Boolean).join(" ");
-        prepared = { proposal, registration };
+        const input = context.incoming.at(-1);
+        prepared = { proposal, registration, withdrawReason, previousProposal: context.round?.proposal,
+          ...(input ? { inReplyTo: { channel: input.channel, messageId: input.id, seat: input.actor } } : {}) };
       }
       if (action.plan) {
         const { reply, priority, depth, notice } = job;
@@ -631,14 +639,22 @@ export class RenminRoom extends DurableObject {
     const mind = agentMemory(match, job.seat, true);
     const choice = { ...action, day: context.view.day };
     mind.choices = [...(mind.choices || []), choice].slice(-12);
-    const draft = context.round?.proposal;
-    if (job.purpose === "dayAction" && draft &&
-        (draft.kind !== action.kind || draft.target !== action.target || draft.member !== action.member)) {
+    const result = { outcome: "applied", kind: action.kind, target: action.target, member: action.member,
+      ...(job.purpose === "rescue" ? { use: action.use } : {}), ...(action.kind === "survey" ? { deliver: action.deliver } : {}) };
+    if (job.purpose === "dayAction") {
+      const draft = context.round?.proposal;
+      const changed = draft && (draft.kind !== action.kind || draft.target !== action.target || draft.member !== action.member);
+      const submission = match.game.auditHistory?.findLast((row) => row.type === "dayAction" && row.day === context.view.day);
       const reason = context.threads.audit?.find((row) => row.id === action.reasonMessage);
-      const opening = reason ? "参考了" + reason.actor + "号在纪检群补充的线索。" : "根据最新讨论调整了草案。";
-      this.post(room, job.seat, "audit", opening + "已提交" + describeAction(context.view, action) + "。", now);
+      if (changed || fallbackReason) {
+        const opening = fallbackReason ? (draft && !changed ? "模型未能确认方案，规则电脑沿用有效草案。" : "本轮由规则电脑拍板。") :
+          reason?.actor ? "参考了" + reason.actor + "号在纪检群补充的线索。" : "根据最新讨论调整了草案。";
+        const blocked = submission?.status === "blocked" ? "本次行动未能执行。" : "";
+        this.post(room, 0, "audit", opening + "已提交" + describeAction(context.view, action) + "。" + blocked, now);
+      }
+      return { ...result, status: submission?.status, previousProposal: draft, reasonMessage: reason?.id };
     }
-    return { outcome: "applied", kind: action.kind, target: action.target, member: action.member };
+    return result;
   }
 
   resolveJob(room, job, context, review, now, fallbackReason, source = "model") {
@@ -657,7 +673,7 @@ export class RenminRoom extends DurableObject {
       }
       rejected = result.reason;
       match.usage.lastError = job.error || "模型返回了无法提交的选择";
-      writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "model_rejected", { reason: rejected });
+      writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "model_rejected", { reason: rejected, correction: review.correction });
     }
 
     if (job.purpose === "speech" && !context.mustReply && budgetReached.has(fallbackReason)) {
@@ -667,7 +683,7 @@ export class RenminRoom extends DurableObject {
     match.usage.fallback++;
     if (fallbackReason === "watchdog_timeout") match.usage.lastError = "模型请求超时";
     const safe = reviewChoice(context, fallback(context));
-    const result = this.deliver(room, job, context, safe, now);
+    const result = this.deliver(room, job, context, safe, now, rejected || fallbackReason);
     writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, trace, "fallback", {
       ...result, cause: rejected || fallbackReason,
     });
@@ -679,27 +695,29 @@ export class RenminRoom extends DurableObject {
     const stale = source === "model" && job.revision !== undefined && job.revision !== decisionRevision(context);
     const actionRetry = (job.purpose !== "speech" || context.round) &&
       ["model_truncated", "bad_model_json", "invalid_action", "invalid_tactical_choice"].includes(review?.reason);
+    const correction = review?.correction ?? job.correction;
     const speechRetry = job.purpose === "speech" && ["first_night_not_completed", "opening_regular_action",
       "unverified_public_reference", "inactive_speech_target"].includes(review?.reason);
     const switchProvider = job.provider === "ark" && !review?.action && review?.reason !== "input_scope_violation" &&
       Boolean(this.env.DASHSCOPE_API_KEY);
     const useQwen = job.useQwen || switchProvider;
-    const retry = !job.retry && (actionRetry || speechRetry || switchProvider);
+    const retry = !job.retry && (actionRetry || speechRetry || switchProvider || Boolean(review?.correction));
     const timeLeft = context.view.phase === "day" && context.view.day > 1 || now + 7800 < context.view.until;
     if ((stale && !job.revised || retry) && timeLeft && modelAvailable(this.env, { ...context, useQwen }) &&
         !budgetReason(callLimit(this.env), match.usage.calls, job)) {
       const { channel, reply, priority, depth, plan, notice, initiated, outreach } = job;
       const next = queueJob(match, job.seat, job.purpose, now + 50, {
-        channel, reply, priority, depth, plan, notice, initiated, outreach, useQwen,
+        channel, reply, priority, depth, plan, notice, initiated, outreach, useQwen, correction,
         traceRoot: job.traceRoot ?? job.id,
         revised: Boolean(job.revised || stale), retry: Boolean(job.retry || retry),
       });
       writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, traceFor(room, job), "retry", {
-        reason: stale ? "decision_changed" : review?.reason || fallbackReason, nextJob: next.id,
+        reason: stale ? "decision_changed" : review?.reason || fallbackReason, nextJob: next.id, correction,
       });
       return;
     }
-    this.resolveJob(room, job, context, stale ? null : review, now, stale ? "decision_changed" : fallbackReason, source);
+    this.resolveJob(room, job, { ...context, correction }, stale ? null : review, now,
+      stale ? "decision_changed" : fallbackReason, source);
   }
 
   async finishModel(trace, job, context, now) {
@@ -737,7 +755,7 @@ export class RenminRoom extends DurableObject {
       return this.commit(room, null, false);
     }
     liveJob.error = error;
-    const current = this.context(room, liveJob);
+    const current = this.context(room, liveJob, time);
     const review = response?.choice ? reviewChoice(current || context, response.choice) :
       { reason: reason || (response?.finishReason === "length" ? "model_truncated" : "bad_model_json") };
     if (match.pausedAt) {
@@ -769,7 +787,7 @@ export class RenminRoom extends DurableObject {
     for (const job of ready) {
       if (match.game.stage !== stage) break;
       if (jobTime(match, job) > now) continue;
-      const context = this.context(room, job);
+      const context = this.context(room, job, now);
       if (!context) {
         match.jobs = match.jobs.filter((item) => item.id !== job.id);
         continue;

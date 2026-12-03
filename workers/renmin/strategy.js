@@ -113,6 +113,7 @@ function readAuditIntent(view, { text: raw, actor }) {
     owner,
   } : null;
   if (proposal || registration) return { type: "proposal", action: proposal, registration };
+  if ((action || skill) && !action?.target && /规则|倒计时/.test(text)) return { type: "rules" };
   if (skill || /技能|发不发动/.test(text)) {
     return { type: "skill", kind: skill, owner };
   }
@@ -162,7 +163,7 @@ export function currentProposal(view, mind) {
 }
 
 export function checkProposal(view, candidate) {
-  if (!candidate || view.day < 2 || view.chief !== view.self.id ||
+  if (!candidate || view.dayActionWindow === "closed" || view.chief !== view.self.id ||
       !Object.hasOwn(dayActions, candidate.kind) || !Number.isInteger(candidate.target)) return null;
   const target = visibleSeat(view, candidate.target);
   if (!auditTargetAllowed(candidate.kind, target)) return null;
@@ -187,12 +188,28 @@ export function checkRegistration(view, candidate) {
 
 export function roundFacts(view, mind) {
   return {
-    decisionMaker: view.day > 1 ? view.chief ?? null : null,
+    decisionMaker: view.dayActionWindow === "closed" ? null : view.chief ?? null,
+    rules: {
+      regularToday: view.dayActionWindow !== "closed",
+      submitNow: view.dayActionWindow === "submit",
+      followWithListen: true,
+      raidNeedsEvidence: false,
+    },
     proposal: currentProposal(view, mind),
     registeredSkill: view.auditChoice,
     skills: (view.teamSkills || []).map(({ id, role, choice }) => ({ id, kind: roles[role].key, choice })),
     outcomes: view.auditHistory || [],
   };
+}
+
+export function describeRuleState({ view, round }, rule) {
+  if (rule === "raidNeedsEvidence") return "突袭不需要证据。误抓没有【违法】的人会限制接下来两个白天的纪检行动。";
+  const together = "跟踪与陆亦可白天登记的黑客可以同夜生效。跟踪在白天拍板提交，取证在夜末结算。";
+  if (rule === "followWithListen") return together;
+  if (view.day === 1) return "第1天没有纪检常规行动。个人技能可以白天登记，倒计时结束后锁定。";
+  if (!round.rules.regularToday) return "裁判当前没有在岗拍板人，无法提交纪检常规行动。";
+  const timing = round.rules.submitNow ? "倒计时已结束，决策者现在可提交" : "倒计时结束后，决策者可提交";
+  return "第" + view.day + "天，" + timing + "情报、拘捕或跟踪。" + together;
 }
 
 function describeSkill({ view, round }, intent) {
@@ -219,6 +236,7 @@ export function describeAuditState(context, topic) {
   if (!round) return "";
   const intent = context.intent ?? auditIntent(view, context.incoming) ?? {};
   const subject = topic ?? intent.type;
+  if (subject === "rules") return describeRuleState(context);
   if (subject === "risk") {
     const target = intent.target ? seatLabel(intent.target) : "目标";
     const planned = round.proposal?.kind === "arrest" && round.proposal.target === intent.target ? round.proposal : null;

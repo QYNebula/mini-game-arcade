@@ -3,12 +3,13 @@ import { test } from "node:test";
 import { botNames, timing } from "../../games/renmin/online/catalog.js";
 import { advance, applyChoice, chatExportScope, createMatch, viewFor } from "./match.js";
 import { callModel, fallback, playable } from "./agents.js";
+import { flushEvidenceDiagnostics } from "./diagnostics.js";
 import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAuditState,
   rememberDiscussion, reviewTactics, roleProfiles, roundFacts } from "./strategy.js";
 
 const make = () => createMatch(botNames, 252741, 0);
 const speech = (game, mind, channel, text, more = {}) => {
-  const view = viewFor(game, more.seat ?? 7);
+  const view = viewFor(game, more.seat ?? 7, more.now);
   const incoming = text ? [{ channel, actor: 1, text }] : [];
   return {
     view, memory: mind, purpose: "speech", channel, mustReply: true, replyTo: 1,
@@ -183,6 +184,121 @@ test("new team reasoning reaches the final choice and can override the earlier d
   assert.deepEqual(submitted, { type: "dayAction", kind: "intel", target: 8, reasonMessage: 14 });
   assert(applyChoice(game, 5, submitted, game.until));
   assert(game.public.some((event) => event.kind === "intel" && event.target === 8));
+});
+
+test("6DUPFS replay corrects a false withdrawal and records the actual holder of each card", async (t) => {
+  const game = createMatch(botNames, 8, 0, ["investigator", "director", "secretary", "political", "chair",
+    "judge", "police", "worker", "executive"]);
+  assert.equal(viewFor(game, 2).dayActionWindow, "closed");
+  advance(game, game.until);
+  assert(applyChoice(game, 8, { type: "prelude", kind: "survey", deliver: false }, game.opened));
+  advance(game, game.until);
+  advance(game, game.until);
+
+  const draft = { kind: "follow", target: 4, member: 1 };
+  const mind = { proposal: { day: 2, ...draft } };
+  const line = { id: 22, channel: "audit", actor: 1, day: 2, text: "今天能跟踪吧，我还能登记黑客听4号。" };
+  const context = speech(game, mind, "audit", line.text, { seat: 2, incoming: [line] });
+  assert.equal(context.round.rules.regularToday, true);
+  assert.equal(context.round.rules.submitNow, false);
+  assert(!applyChoice(game, 2, { type: "dayAction", ...draft }, game.until - 1));
+  assert(applyChoice(game, 1, { type: "auditSkill", kind: "listen", target: 4 }, game.opened));
+
+  let correction;
+  const reject = (reason, factualReply) => {
+    assert.equal(reason, "incorrect_rule");
+    correction = factualReply;
+    return null;
+  };
+  assert.equal(playable(context, { text: "白天无法提交常规跟踪，草案无效。", proposal: null,
+    withdrawReason: "白天无法提交常规跟踪。" }, reject), null);
+  assert.equal(playable(context, { proposal: null, withdrawReason: "等倒计时。",
+    ruleClaim: { key: "submitNow", value: false } }, reject), null);
+  assert.match(correction, /第2天.*倒计时结束后.*可以同夜生效.*草案仍是跟踪4号，由1号/);
+  assert.deepEqual(roundFacts(viewFor(game, 2), mind).proposal, draft);
+  assert.equal(playable(context, { proposal: null, withdrawReason: "先等队友手里的新证据。" }).tactics.proposal, null);
+  let packets = 0;
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const [system, user] = JSON.parse(options.body).messages;
+    const packet = JSON.parse(user.content);
+    if (++packets === 1) {
+      assert(system.content.includes(correction));
+      assert.equal(packet.incoming[0].id, line.id);
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ text: "可以一起做，1号的跟踪收证方案先留着。" }) } }] });
+    }
+    assert.equal(packet.round.rules.submitNow, true);
+    assert.deepEqual(packet.actionOptions.kinds, ["intel", "arrest", "follow", "confirm"]);
+    assert.deepEqual(packet.actionOptions.targets.follow, [4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(packet.actionOptions.members.follow, [1, 2, 3]);
+    assert.equal(packet.threads.audit.at(-1).id, 23);
+    return Response.json({ choices: [{ message: { content: JSON.stringify({
+      kind: "follow", target: 7, member: 2, reasonMessage: 23,
+    }) } }] });
+  });
+  const env = { DASHSCOPE_API_KEY: "test-key" };
+  const retry = { ...context, correction, retry: true };
+  assert.match(playable(retry, (await callModel(env, retry)).choice).text, /可以一起做/);
+  const newLead = { ...line, id: 23, text: "改跟踪7号吧，我刚收到一条指向他的线索。由2号收证。" };
+  const formal = { ...speech(game, mind, "audit", "", { seat: 2, now: game.until }), purpose: "dayAction",
+    threads: { audit: [line, newLead] } };
+  assert.deepEqual(playable(formal, { kind: "confirm" }), { type: "dayAction", ...draft });
+  assert.deepEqual(playable(formal, fallback(formal)), { type: "dayAction", ...draft });
+  const actual = playable(formal, (await callModel(env, formal)).choice);
+  assert.deepEqual(actual, { type: "dayAction", kind: "follow", target: 7, member: 2, reasonMessage: 23 });
+  assert(applyChoice(game, 2, actual, game.until));
+  assert.equal(game.listen.watched, 4);
+  assert.equal(game.follow.target, 7);
+  assert(applyChoice(game, 8, { type: "prelude", kind: "transfer" }, game.opened));
+  advance(game, game.until);
+  advance(game, game.until);
+  assert.deepEqual(viewFor(game, 1).cards, [{ target: 4, source: "群众调查", day: 1 }]);
+  assert.deepEqual(viewFor(game, 2).cards, [{ target: 7, source: "跟踪", day: 2 }]);
+  assert(!Object.hasOwn(viewFor(game, 3), "evidenceEvents"));
+
+  const writes = [];
+  const pending = [];
+  const ctx = { waitUntil: (promise) => pending.push(promise) };
+  const database = { prepare: () => ({ bind: (...params) => ({ run: () => writes.push(params) }) }) };
+  const room = { code: "REPLAY", match: { id: "fixture", game } };
+  flushEvidenceDiagnostics(ctx, database, room);
+  flushEvidenceDiagnostics(ctx, database, room);
+  await Promise.all(pending);
+  const audit = writes.map((params) => [params[11], JSON.parse(params[12])]);
+  assert.deepEqual(audit.slice(1), [
+    ["evidence_awarded", { card: 2, target: 4, holder: 8, source: "群众调查" }],
+    ["evidence_transferred", { card: 2, target: 4, holder: 1, source: "群众调查", from: 8 }],
+    ["evidence_awarded", { card: 3, target: 7, holder: 2, source: "跟踪" }],
+  ]);
+  assert.equal(writes[1][3], writes[2][3]);
+});
+
+test("an operator gets only the current skill window and the actual price of affordable actions", async (t) => {
+  const game = replay();
+  const env = { DASHSCOPE_API_KEY: "test-key" };
+  const packets = [];
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const packet = JSON.parse(JSON.parse(options.body).messages[1].content);
+    packets.push(packet.actionOptions);
+    return Response.json({ choices: [{ message: { content: '{"kind":"hold"}' } }] });
+  });
+  await callModel(env, { purpose: "auditSkill", view: viewFor(game, 9) });
+  assert.deepEqual(packets.pop(), { kinds: ["hold", "listen"], targets: botNames.map((_, index) => index + 1) });
+  advance(game, game.until);
+  await callModel(env, { purpose: "prelude", view: viewFor(game, 3) });
+  assert.deepEqual(packets.pop(), { kinds: ["survey", "blockade", "hold"] });
+  await callModel(env, { purpose: "prelude", view: viewFor(game, 4) });
+  assert.deepEqual(packets.pop(), { kinds: ["favor", "hold"] });
+  assert(applyChoice(game, 4, { type: "prelude", kind: "favor" }, game.opened));
+  advance(game, game.until);
+  game.players[6].money = 400;
+  const regular = { purpose: "night", view: viewFor(game, 7) };
+  await callModel(env, regular);
+  assert.deepEqual(packets.pop(), { kinds: ["frame", "escape", "hold"], targets: [1, 2, 3, 4, 5, 6, 8, 9],
+    costs: { frame: 300, escape: 300, hold: 0 } });
+  assert.equal(playable(regular, { kind: "remove", target: 1 }), null);
+  assert(!applyChoice(game, 7, { type: "night", kind: "remove", target: 1 }, game.opened));
+  await callModel(env, { purpose: "night", view: viewFor(game, 4) });
+  assert.deepEqual(packets.pop().costs, { frame: 0, remove: 0, escape: 0, hold: 0 });
 });
 
 test("team replies do not claim unknown allies or ask the chief to appoint himself", () => {

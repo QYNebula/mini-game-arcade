@@ -109,7 +109,11 @@ test("either qualified officer may be assigned, and ordinary rescue never shorte
   submit(game, director, { type: "dayAction", kind: "arrest", target: target.id, member: investigator.id }, now);
   const police = role(game, "police");
   assert.equal(viewFor(game, director.id).detention.canRescue, false);
+  assert(viewFor(game, police.id, now + 800).detention.rescueOpen);
+  assert(!viewFor(game, police.id, now + timing.rescue).detention.rescueOpen);
+  assert(!applyChoice(game, police.id, { type: "rescue", use: true }, now + timing.rescue));
   submit(game, police, { type: "rescue", use: true }, now + 800);
+  assert(!viewFor(game, police.id, now + 900).detention.rescueOpen);
   assert.equal(advance(game, now + timing.rescue - 1), false);
   assert.equal(advance(game, now + timing.rescue), true);
   assert.equal(target.status, "active");

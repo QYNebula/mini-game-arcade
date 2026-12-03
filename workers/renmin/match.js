@@ -43,7 +43,13 @@ function note(game, id, kind, text, data) {
 function evidence(game, target, holder, source) {
   const card = { id: ++game.cardId, target, holder, source, day: game.day };
   game.evidence.push(card);
+  recordEvidence(game, card);
   return card;
+}
+
+function recordEvidence(game, card, from) {
+  (game.evidenceEvents ??= []).push({ card: card.id, target: card.target, holder: card.holder,
+    source: card.source, from, day: game.day, phase: game.phase ?? "day", stage: game.stage });
 }
 
 function recordAudit(game, entry) {
@@ -86,12 +92,12 @@ export function createMatch(names, seed, now, requestedRoles = []) {
       suspendedThrough: 0, favorNight: 0, helpedAudit: false,
     };
   });
+  phase(game, "day", now, timing.opening);
   const executive = game.players.find((player) => player.role === "executive");
   const marked = pick(game, corrupt(game));
   evidence(game, marked.id, executive.id, "告密者");
   note(game, executive.id, "evidence", "你掌握了一张针对" + seat(game, marked.id) + "的【证据】。");
   note(game, marked.id, "warning", seat(game, executive.id) + "是国企总裁，开局持有针对你的【证据】。");
-  phase(game, "day", now, timing.opening);
   announce(game, "system", "角色牌已发放。第一天白天讨论两分钟。");
   return game;
 }
@@ -303,8 +309,8 @@ function heldForTransfer(game, player) {
   return game.evidence.find((card) => card.holder === player.id && card.source === source);
 }
 
-export function preludeOptions(game, player) {
-  if (!live(player) || game.phase !== "prelude" || Object.hasOwn(game.preludeChoices, player.id)) return [];
+export function preludeOptions(game, player, now = game.opened) {
+  if (!live(player) || game.phase !== "prelude" || now >= game.until || Object.hasOwn(game.preludeChoices, player.id)) return [];
   if (player.role === "worker" && heldForTransfer(game, player)) return ["transfer", "hold"];
   if (player.used) return [];
   switch (player.role) {
@@ -321,6 +327,7 @@ function transfer(game, actor, card) {
   const receiver = pick(game, audit(game));
   if (!card || !receiver) return false;
   card.holder = receiver.id;
+  recordEvidence(game, card, actor.id);
   if (actor.role === "executive") actor.used = true;
   note(game, actor.id, "skill", "证据已移交给纪检方。");
   supportAudit(game, actor);
@@ -530,42 +537,60 @@ export function advance(game, now) {
   return true;
 }
 
+function auditSkillFor(game, player, now) {
+  return game.phase === "day" && (game.day > 1 || now < game.until) &&
+    inOffice(game, player) && !player.used ? roles[player.role].key : null;
+}
+
+function dayActionWindow(game, now) {
+  if (game.phase !== "day" || game.day < 2) return "closed";
+  return now < game.until ? "discussion" : "submit";
+}
+
+function nightOptions(game, player, now) {
+  if (game.phase !== "night" || now >= game.until || !live(player) || faction(player) !== "corrupt" ||
+      Object.hasOwn(game.nightChoices, player.id)) return [];
+  return Object.keys(nightActions).filter((kind) => player.money >= costOf(game, player, kind));
+}
+
+function canRescue(game, id, now) {
+  return game.phase === "detention" && now < game.until && game.detention?.rescuer === id && game.detention.answer === null;
+}
+
 export function applyChoice(game, id, action, now) {
   const player = find(game, id);
   const target = find(game, action.target);
   if (!live(player)) return false;
   switch (action.type) {
     case "auditSkill": {
-      if (game.phase !== "day" || (game.day === 1 && now >= game.until) || !inOffice(game, player) || player.used) return false;
-      const role = roles[player.role];
+      const skill = auditSkillFor(game, player, now);
+      if (!skill) return false;
       if (action.kind !== "hold" &&
-          (action.kind !== role.key || role.target && !auditTargetAllowed(action.kind, target))) return false;
+          (action.kind !== skill || roles[player.role].target && !auditTargetAllowed(action.kind, target))) return false;
       game.auditChoices[id] = { kind: action.kind, target: target?.id };
       return true;
     }
     case "dayAction": {
-      if (game.phase !== "day" || game.day < 2 || now < game.until || decisionMaker(game)?.id !== id ||
+      if (dayActionWindow(game, now) !== "submit" || decisionMaker(game)?.id !== id ||
           !Object.hasOwn(dayActions, action.kind) || !auditTargetAllowed(action.kind, target) ||
           action.kind !== "intel" && !find(game, action.member)) return false;
       dayAction(game, action, now);
       return true;
     }
     case "rescue": {
-      if (game.phase !== "detention" || now >= game.until || game.detention.rescuer !== id ||
-          game.detention.answer !== null || typeof action.use !== "boolean") return false;
+      if (!canRescue(game, id, now) || typeof action.use !== "boolean") return false;
       game.detention.answer = action.use;
       return true;
     }
     case "prelude": {
-      if (now >= game.until || !preludeOptions(game, player).includes(action.kind) ||
+      if (!preludeOptions(game, player, now).includes(action.kind) ||
           action.kind === "umbrella" && !target) return false;
       game.preludeChoices[id] = { kind: action.kind, target: target?.id, deliver: action.deliver === true };
       return true;
     }
     case "night": {
-      if (game.phase !== "night" || now >= game.until || faction(player) !== "corrupt" ||
-          Object.hasOwn(game.nightChoices, id) || !Object.hasOwn(nightActions, action.kind) ||
-          nightActions[action.kind].target && (!target || target.id === id) || player.money < costOf(game, player, action.kind)) return false;
+      if (!nightOptions(game, player, now).includes(action.kind) ||
+          nightActions[action.kind].target && (!target || target.id === id)) return false;
       game.nightChoices[id] = { kind: action.kind, target: target?.id };
       return true;
     }
@@ -591,7 +616,7 @@ export function chatExportScope(game, id) {
   return { team: side === "middle" ? "" : side, privateUntil };
 }
 
-export function viewFor(game, id) {
+export function viewFor(game, id, now = game.opened) {
   const viewer = find(game, id);
   const side = faction(viewer);
   const ownAllegiance = allegiance(game, viewer);
@@ -609,9 +634,11 @@ export function viewFor(game, id) {
     };
   });
   const auditView = side === "audit" && live(viewer);
+  const chief = auditView && game.phase === "day" ? decisionMaker(game)?.id ?? null : null;
   const auditChoice = game.auditChoices[id];
   const ownNight = game.nightChoices[id];
   const ownPrelude = game.preludeChoices[id];
+  const night = nightOptions(game, viewer, now);
   return {
     stage: game.stage, day: game.day, phase: game.phase, opened: game.opened, until: game.until, seats,
     intelBasis: game.nightCards ? "card" : "behavior",
@@ -622,11 +649,12 @@ export function viewFor(game, id) {
       ...(game.winner ? { won: ownAllegiance === game.winner.side } : {}),
       suspended: auditView && !inOffice(game, viewer), suspendedThrough: viewer.suspendedThrough,
     },
-    chief: auditView && game.phase === "day" ? decisionMaker(game)?.id ?? null : null,
+    chief,
+    dayActionWindow: chief ? dayActionWindow(game, now) : "closed",
     cards: game.evidence.filter((card) => card.holder === id).map(({ target, source, day }) => ({ target, source, day })),
     public: game.public.map(({ id, ...entry }) => entry),
     inbox: game.inbox[id].map(({ id, ...entry }) => entry),
-    auditSkill: auditView && inOffice(game, viewer) && !viewer.used && game.phase === "day" ? roles[viewer.role].key : null,
+    auditSkill: auditSkillFor(game, viewer, now),
     auditChoice: auditView && game.phase === "day" ? auditChoice ?? null : null,
     auditHistory: auditView ? (game.auditHistory || []).filter((entry) => entry.kind !== "listen" || entry.actor === id).slice(-12) : [],
     teamSkills: auditView && game.phase === "day" ? seats.filter((player) => faction(player) === "audit")
@@ -634,10 +662,10 @@ export function viewFor(game, id) {
         id: player.id, role: player.role,
         choice: find(game, player.id).used ? "spent" : game.auditChoices[player.id]?.kind ?? null,
       })) : [],
-    prelude: preludeOptions(game, viewer),
+    prelude: preludeOptions(game, viewer, now),
     preludeChoice: ownPrelude ?? null,
-    night: game.phase === "night" && live(viewer) && side === "corrupt" && !ownNight ?
-      Object.keys(nightActions).filter((kind) => viewer.money >= costOf(game, viewer, kind)) : [],
+    night,
+    ...(night.length ? { nightCosts: Object.fromEntries(night.map((kind) => [kind, costOf(game, viewer, kind)])) } : {}),
     nightChoice: ownNight ?? null,
     freeAction: side === "corrupt" && viewer.favorNight === game.day,
     escapeEstimate: escapeEstimate(game, viewer),
@@ -645,6 +673,7 @@ export function viewFor(game, id) {
     winner: game.winner,
     detention: game.detention ? {
       target: game.detention.target, canRescue: game.detention.rescuer === id,
+      rescueOpen: canRescue(game, id, now),
       answered: game.detention.rescuer === id && game.detention.answer !== null,
     } : null,
   };
