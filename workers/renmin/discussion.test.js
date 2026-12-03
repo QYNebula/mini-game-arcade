@@ -235,7 +235,7 @@ test("stranger DMs make a decision with this seat's facts and the current conver
   const political = role(game, "political");
   const executive = role(game, "executive");
   const view = viewFor(game, police.id);
-  view.inbox.push({ day: 1, kind: "warning", text: "私有记号701" });
+  view.inbox.push({ day: 1, kind: "warning", informant: executive.id, text: "私有记号701" });
   const channel = dmKey(police.id, executive.id);
   const other = dmKey(police.id, political.id);
   const incoming = [{ channel, id: 1, actor: executive.id, text: "你到底是什么身份？" }];
@@ -261,7 +261,13 @@ test("stranger DMs make a decision with this seat's facts and the current conver
   assert.equal(requests[1].prompt.self.role, "police");
   assert.equal(requests[0].prompt.threads[channel][0].text, incoming[0].text);
   assert(requests[0].prompt.knownFacts.personalNotices.some(({ text }) => text === "私有记号701"));
+  assert.equal(requests[0].prompt.counterpart.role, "executive");
+  assert(requests[0].prompt.counterpart.concreteTerms.some((term) => term.includes("第二晚")));
   assert.doesNotMatch(JSON.stringify(requests[0].prompt), /队友握有关键线索389/);
+
+  assert.equal(playable(draft, { text: "后续收益共享。" }), null);
+  assert.equal(playable(draft, { text: "今晚你给我安置保护伞，我就考虑这件事。" }), null);
+  assert.equal(playable(draft, { text: "你先别交牌。我愿意去核实你说的事。" }).text, "你先别交牌。我愿意去核实你说的事。");
 
   const threat = "如果你继续拿这件事压我，我马上就去公屏说清楚。";
   assert.equal(playable(draft, { text: threat }).text, threat);

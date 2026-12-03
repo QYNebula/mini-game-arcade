@@ -71,6 +71,15 @@ const privateNegotiation = (context) => context.purpose === "speech" && outsideT
 const seatFacts = (context) => context.knownFacts ?? buildSeatFacts(context.view,
   { threads: context.threads, choices: context.memory?.choices });
 
+function negotiationTerms(view, channel) {
+  const peer = channel.split(":").slice(1).map(Number).find((id) => id !== view.self.id);
+  const informant = view.inbox.some((notice) => notice.informant === peer || notice.kind === "warning" &&
+    notice.text.startsWith(peer + " 号") && notice.text.includes("是国企总裁，开局持有针对你的【证据】"));
+  const role = view.seats.find((seat) => seat.id === peer)?.role ?? (informant ? "executive" : undefined);
+  return { peer, role, ability: roles[role]?.detail, informant,
+    ...(informant ? { concreteTerms: ["请对方暂缓移交指向本席的牌", "从第二晚起由对方移交或销毁这张牌", "约定双方在讨论中各自公开什么线索"] } : {}) };
+}
+
 export function modelProvider(env, context) {
   return roleplaySpeech(context) && env.ARK_API_KEY && !context.useQwen ? "ark" : "dashscope";
 }
@@ -162,6 +171,9 @@ function speech(context, targets) {
   }
   if (channel.startsWith("dm:")) {
     if (context.plan?.move === "offer") return "我有条线索想找你谈。你愿意先说说你能做什么吗？";
+    if (privateNegotiation(context) && negotiationTerms(view, channel).informant) {
+      return "你手里那张牌，我清楚。你愿意先留在手里，我可以就你关心的事给个能核实的说法。你想确认哪一件？";
+    }
     if (incoming.at(-1)?.text.includes("突袭")) {
       return view.day === 1 ? "第一夜还没开始。你觉得今晚谁最值得留意？" :
         "你怀疑和我有关？先说说你手里最确定的一条。";
@@ -359,6 +371,17 @@ function verifySpeech(context, response, reject) {
 function negotiate(context, response, reject) {
   const reply = verifySpeech(context, response, reject);
   if (!reply) return null;
+  const terms = negotiationTerms(context.view, context.channel);
+  const clauses = reply.text.split(/[。！？；]/).filter((sentence) => !/不能|无法|不可能|没法|没有/.test(sentence));
+  if (clauses.some((sentence) => /(?:互转|转给你|转给我|给你转账|给我转账|分你|分我).{0,6}(?:钱|资金|资产|[\d一二三百]+万)|给[你我]\s*\d+\s*万|(?:收益|资金|回扣)共享|共享(?:收益|资金|回扣)/.test(sentence))) {
+    return reject("unavailable_deal", "本局没有给其他席位转账或分配资金的操作。请提出能在牌桌上兑现的条件，例如暂缓移交、交换可验证的信息或公开表态。");
+  }
+  if (terms.role && terms.role !== "judge" && clauses.some((sentence) =>
+    /(?:你|帮我|替我|给我).{0,15}(?:安置|放置|使用|发动)[“「]?保护伞|(?:帮我|替我)挡.{0,6}栽赃/.test(sentence) &&
+    !/请院长|找院长|联系|转告/.test(sentence))) {
+    const advice = terms.informant ? "对方手里的牌可以暂缓移交，第二晚起可以移交或销毁。" : "对方的能力见 counterpart。";
+    return reject("unavailable_deal", "保护伞由法院院长本人使用。" + advice + "请换一个可以兑现的条件。");
+  }
   const committed = reply.text.split(/[。！？]/).some((sentence) =>
     !/如果|要是|除非|等你|再这样|否则|再不/.test(sentence) &&
     /(?:我(?:现在|马上|立刻|这就|当即)|我去).{0,8}(?:公屏|公开).{0,6}(?:说|发|揭发|说明|通报)/.test(sentence));
@@ -486,7 +509,7 @@ function preludeResponse(kinds) {
 
 const speechTasks = {
   team: "在本阵营群或同阵营私信里直接参与讨论。读 incoming 的完整论证，指出哪部分有依据、哪里有另一种解释、下一步怎么做。你可以同意、反对、部分采纳或提出新选择。区分裁判记录、队友报告和你的推断。没有看到具体身份的席位只用号码称呼。text 写一到三句自然中文，不用重复整个输入；可填简短 note 记录这个判断及依据，留给本席拍板或行动时参考。无人等回复且没有新内容可给 move=quiet。",
-  negotiation: "在跨阵营或身份未知的私信里，以本席利益决定如何回应。用 knownFacts 核对规则和自己收到的通知，尤其看对方已经开出的条件。优先提一项能推进谈判的条件、给出取舍或结束谈话。允许试探、回避和诈术。text 写一到三句本席台词，用座位号保护未公开的身份、队友和私有记录。若 canPublicPost 为 true 且决定当下公开，额外填 publicPost，写一条可单独发到公屏的台词。威胁或日后打算可写在 text，保留条件。",
+  negotiation: "在跨阵营或身份未知的私信里，以本席利益决定怎么回应。用 knownFacts 核对通知和条件，counterpart 写明本席确认的对方能力。能谈的条件包括可核实的线索、公开表态、暂缓行动，以及双方自己有权做的游戏动作。资金无法跨席转让，个人技能由本人发动。允许试探、回避和诈术。text 写一到三句本席台词，用座位号保护未公开的身份、队友和私有记录。若 canPublicPost 为 true 且决定当下公开，额外填 publicPost，写一条可单独发到公屏的台词。威胁或日后打算可写在 text，保留条件。",
   outreach: "你是中间人，依据自己的线索和公开发言决定要私下接触谁。成功站队靠行动。公屏自称身份只作推测。返回 peer 和 move（ask 试探、negotiate 谈条件、defer 保留判断、bluff 虚张声势、offer 报有一条线索）。只有本席持有证据才可选 offer。无合适对象时只填 move=quiet。这里不写台词。",
 };
 
@@ -557,7 +580,8 @@ function modelMessages(context) {
   const situation = {
     task, voice, roleStrategy: profile.strategy, channel, incoming: dm ? incoming?.filter((line) => line.channel === channel) : incoming,
     mustReply, self, round, factRules, notice, knownFacts,
-    ...(dm ? { canPublicPost: Boolean(context.canPublicPost), contactIntent: context.initiated ? privateMoves[plan?.move] : undefined } : {}),
+    ...(dm ? { canPublicPost: Boolean(context.canPublicPost), counterpart: negotiationTerms(view, channel),
+      contactIntent: context.initiated ? privateMoves[plan?.move] : undefined } : {}),
     intent: context.intent ?? undefined,
     day: view.day, phase: view.phase, completedNights: view.day - 1, seats: view.seats.map((seat) => ({
       ...seat, title: seat.role ? roles[seat.role].name : undefined,
