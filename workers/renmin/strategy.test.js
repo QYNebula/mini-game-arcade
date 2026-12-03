@@ -386,3 +386,26 @@ test("character names respect visibility and departure does not hide the final r
   assert.deepEqual(chatExportScope(game, 2), { team: "", privateUntil: Number.MAX_SAFE_INTEGER });
   assert.equal(roundFacts(viewFor(make(), 7), { proposal: { day: 5, kind: "intel", target: 3 } }).proposal, null);
 });
+
+test("2UP3RB replay keeps a personal skill response fresh when a teammate skips", () => {
+  const game = replay();
+  game.day = 2;
+  const revision = (seat, purpose) => {
+    const view = viewFor(game, seat);
+    return decisionRevision({ purpose, view, round: roundFacts(view) });
+  };
+  const dawn = revision(1, "auditSkill");
+  const regular = revision(5, "dayAction");
+  assert(applyChoice(game, 9, { type: "auditSkill", kind: "hold" }, game.opened));
+  assert.equal(revision(1, "auditSkill"), dawn);
+  assert.notEqual(revision(5, "dayAction"), regular);
+
+  assert(applyChoice(game, 9, { type: "auditSkill", kind: "listen", target: 4 }, game.opened));
+  const activeTeammate = revision(1, "auditSkill");
+  assert.notEqual(activeTeammate, dawn);
+  game.evidence.push({ id: ++game.cardId, holder: 1, target: 4, source: "群众调查", day: 1 });
+  const withEvidence = revision(1, "auditSkill");
+  assert.notEqual(withEvidence, activeTeammate);
+  assert(applyChoice(game, 1, { type: "auditSkill", kind: "hold" }, game.opened));
+  assert.notEqual(revision(1, "auditSkill"), withEvidence);
+});

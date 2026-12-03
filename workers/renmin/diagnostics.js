@@ -66,11 +66,16 @@ export function describeSentInput(body) {
     publicCount: new Set(messagesUsed.filter((row) => row.channel === "public").map((row) => row.id)).size,
     actionOptions: packet.actionOptions?.kinds,
     auditRules: packet.round?.rules,
+    knownFacts: packet.knownFacts && {
+      evidence: packet.knownFacts.evidence,
+      openingCorrupt: packet.knownFacts.openingCorrupt,
+      latestNight: packet.knownFacts.latestNight,
+    },
     sources: {
       publicNotices: (packet.officialNotices || []).map(({ day, kind }) => ({ day, kind })),
-      privateNotices: (packet.privateNotices || []).map(({ day, kind }) => ({ day, kind })),
+      privateNotices: (packet.knownFacts?.personalNotices || []).map(({ day, kind }) => ({ day, kind })),
       ownCards: (packet.ownEvidence || []).map(({ day, source }) => ({ day, source })),
-      pastChoices: Array.isArray(packet.ownPriorChoices) ? packet.ownPriorChoices.length : 0,
+      pastChoices: packet.knownFacts?.submittedChoices?.length ?? 0,
       savedReads: Object.keys(packet.ownSuspicions || {}).length,
     },
   };

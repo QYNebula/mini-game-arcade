@@ -5,6 +5,7 @@ import { callModel, configuredChatModel, configuredModel, fallback, modelAvailab
 import { flushEvidenceDiagnostics, purgeDiagnostics, traceFor, writeDiagnostic } from "./diagnostics.js";
 import { budgetReason, dmKey, jobPriority, jobTime, publicLead, queueJob, queueOutreach, queuePublicNotice, queueReply, spoken } from "./discussion.js";
 import { rulebookVersion } from "./rulebook.js";
+import { buildSeatFacts, morningEvidence } from "./facts.js";
 import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAction, describeAuditState, newEvidenceReport, outsideTeamDm, rememberDiscussion, reviewTactics, roundFacts, sameDayAction } from "./strategy.js";
 
 const protocol = "arcade-room-v1";
@@ -286,13 +287,15 @@ export class RenminRoom extends DurableObject {
     if (game.phase === "day") {
       const views = bots.map((player) => viewFor(game, player.id, now));
       const audit = views.filter((view) => faction(view.self) === "audit");
-      match.auditReports = [];
+      match.auditReports ??= [];
       for (const [i, view] of audit.entries()) {
         const seat = view.self.id;
-        const text = game.day > 1 ? newEvidenceReport(game, seat) : "";
+        const evidence = game.day > 1 ? morningEvidence(game, seat) : [];
+        const text = newEvidenceReport(game, seat, evidence);
         if (text) {
           const posted = this.post(room, seat, "audit", text, now);
-          match.auditReports.push(posted);
+          match.auditReports.push({ ...posted, evidence });
+          if (match.auditReports.length > 30) match.auditReports.shift();
           writeDiagnostic(this.ctx, this.env.DIAGNOSTICS, traceFor(room, { id: 0, seat, purpose: "evidence_report", channel: "audit" }),
             "evidence_report", { messageId: posted.id, text });
         }
@@ -582,7 +585,9 @@ export class RenminRoom extends DurableObject {
     const threads = { public: this.history(match, "public", undefined, 14) };
     const side = faction(view.self);
     const speech = job.purpose === "speech";
-    const scoped = roleplaySpeech({ ...job, view }) || job.outreach;
+    const publicSpeech = roleplaySpeech({ ...job, view });
+    const privateNegotiation = speech && outsideTeamDm(view, job.channel);
+    const scoped = publicSpeech || job.outreach || privateNegotiation;
     if (side !== "middle" && !scoped) {
       threads[side] = this.history(match, side, undefined, job.purpose === "dayAction" ? 24 : 14);
       if (side === "audit") {
@@ -606,16 +611,20 @@ export class RenminRoom extends DurableObject {
       "SELECT id, channel, actor, day, text FROM messages WHERE match_id = ? AND actor = ? AND (? IS NULL OR channel = 'public' OR channel = ?) ORDER BY sent DESC LIMIT 12",
       match.id, seat, speech ? job.channel ?? "public" : null, speech ? job.channel ?? "public" : null,
     )].reverse();
-    const mind = scoped ? undefined : agentMemory(match, seat);
+    const mind = publicSpeech || job.outreach ? undefined : agentMemory(match, seat);
     const memory = mind?.notes ? { ...mind, notes: mind.notes.filter(({ channel }) => channelFor(game, seat, channel) &&
-      (!speech || channel === job.channel || channel === side)) } : mind;
+      (!speech || channel === job.channel || channel === side && !scoped)) } : mind;
     const round = side === "audit" && (job.purpose !== "speech" || auditConversation(view, job.channel)) ?
       roundFacts(view, memory) : undefined;
     const intent = round && job.purpose === "speech" ? auditIntent(view, incoming) : null;
+    const knownFacts = publicSpeech ? undefined : buildSeatFacts(view, {
+      threads, reports: round ? match.auditReports : [], choices: memory?.choices,
+    });
     return {
       view, threads, purpose: job.purpose, channel: job.channel, plan: job.plan, incoming, ownRemarks,
       replyTo: reply?.actor ?? job.replyTo, mustReply: Boolean(reply && job.priority <= 2),
-      memory, round, intent, tactical: reviewTactics(view, job, intent),
+      memory, round, intent, knownFacts, tactical: reviewTactics(view, job, intent),
+      canPublicPost: privateNegotiation && Boolean(reply) && mind?.publicPostDays?.[job.channel] !== game.day,
       retry: job.retry, correction: job.correction, useQwen: job.useQwen, outreach: job.outreach, initiated: job.initiated,
       notice: job.notice ? game.public.find((entry) => entry.id === job.notice) : undefined,
     };
@@ -657,8 +666,16 @@ export class RenminRoom extends DurableObject {
         spoken(match, job, now);
         const posted = this.post(room, job.seat, job.channel, text, now);
         queueReply(match, room.seats, posted, now, job);
+        let publicPost;
+        if (action.publicPost && context.canPublicPost && channelFor(match.game, job.seat, "public")) {
+          const mind = agentMemory(match, job.seat, true);
+          (mind.publicPostDays ??= {})[job.channel] = match.game.day;
+          spoken(match, { ...job, channel: "public" }, now);
+          const message = this.post(room, job.seat, "public", action.publicPost, now);
+          publicPost = { messageId: message.id, text: message.text };
+        }
         return { outcome: prepared ? "prepared" : "posted", ...prepared, messageId: posted.id,
-          reference: action.reference, text: posted.text };
+          reference: action.reference, text: posted.text, publicPost };
       }
       return { outcome: "quiet" };
     }

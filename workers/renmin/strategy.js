@@ -1,4 +1,5 @@
 import { auditMembers, auditTargetAllowed, dayActions, intelTargets, roles } from "../../games/renmin/online/catalog.js";
+import { morningEvidence } from "./facts.js";
 
 export const roleProfiles = {
   director: {
@@ -190,18 +191,12 @@ export function sameDayAction(left, right) {
   return targets.length > 0 && targets.length === other.length && targets.every((id) => other.includes(id));
 }
 
-export function newEvidenceReport(game, holder) {
-  const totals = new Map();
-  for (const card of game.evidence) {
-    if (card.holder !== holder) continue;
-    if (!totals.has(card.target)) totals.set(card.target, { added: 0, total: 0 });
-    const count = totals.get(card.target);
-    count.total++;
-    if (card.receivedDay === game.day - 1) count.added++;
-  }
-  return [...totals].filter(([, count]) => count.added > 0).map(([target, { added, total }]) => {
+export function newEvidenceReport(game, holder, claims = morningEvidence(game, holder)) {
+  return claims.map(({ target, added, total, sources }) => {
     const expired = game.players[target - 1].status !== "active";
+    const provenance = sources.map(({ source, count }) => sources.length === 1 ? source : source + count + "张").join("、");
     return "我有" + total + "张针对" + seatLabel(target) + "的证据，昨晚新收到" + added + "张。" +
+      (provenance ? "来源为" + provenance + "。" : "") +
       (expired ? seatLabel(target) + "已离场，这些证据已失效。" : "");
   }).join(" ");
 }
@@ -333,8 +328,15 @@ function describeOutcome(view, row) {
 }
 
 export function decisionRevision(context) {
+  const { view, round } = context;
+  if (context.purpose === "auditSkill") {
+    // A teammate leaving a skill blank has the same effect as registering a skip.
+    const skills = round?.skills?.map((skill) => skill.id !== view.self.id && skill.choice === "hold" ?
+      { ...skill, choice: null } : skill);
+    return JSON.stringify([{ ...round, skills }, view.auditChoice, view.cards, view.inbox]);
+  }
   const recent = context.purpose === "dayAction" ? Object.entries(context.threads || {})
     .map(([channel, messages]) => [channel, messages.at(-1)?.id]) : undefined;
   const note = context.purpose === "dayAction" ? context.memory?.notes?.at(-1) : undefined;
-  return JSON.stringify([context.round ?? null, context.view.auditChoice, recent, note]);
+  return JSON.stringify([round ?? null, view.auditChoice, recent, note]);
 }

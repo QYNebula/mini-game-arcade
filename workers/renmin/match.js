@@ -101,7 +101,7 @@ export function createMatch(names, seed, now, requestedRoles = []) {
   const marked = pick(game, corrupt(game));
   evidence(game, marked.id, executive.id, "告密者");
   note(game, executive.id, "evidence", "你掌握了一张针对" + seat(game, marked.id) + "的【证据】。");
-  note(game, marked.id, "warning", seat(game, executive.id) + "是国企总裁，开局持有针对你的【证据】。");
+  note(game, marked.id, "warning", seat(game, executive.id) + "是国企总裁，开局持有针对你的【证据】。", { informant: executive.id });
   announce(game, "system", "角色牌已发放。第一天白天讨论两分钟。");
   return game;
 }
@@ -473,7 +473,17 @@ function finishNight(game, now) {
   }
 }
 
+function recordNightResult(game, actor, kind, status, target) {
+  const results = actor.nightResults ??= [];
+  results.push({ day: game.day, kind, status, ...(target ? { target } : {}) });
+  if (results.length > 12) results.shift();
+}
+
 function resolveNight(game, now) {
+  for (const actor of corrupt(game)) {
+    const choice = game.nightChoices[actor.id];
+    if (!choice || choice.kind === "hold") recordNightResult(game, actor, "hold", "skipped");
+  }
   for (const kind of ["frame", "remove"]) {
     const victims = new Set();
     for (const actor of corrupt(game)) {
@@ -481,10 +491,12 @@ function resolveNight(game, now) {
       if (choice?.kind !== kind) continue;
       const target = find(game, choice.target);
       if (!live(target) || target.id === actor.id || !pay(game, actor, kind)) {
+        recordNightResult(game, actor, kind, "failed", choice.target);
         note(game, actor.id, "warning", "本夜的" + nightActions[kind].label + "未能执行。");
         continue;
       }
       const blocked = cover(game, target);
+      recordNightResult(game, actor, kind, blocked ? "blocked" : "applied", target.id);
       behavior(game, actor, nightActions[kind].label, [target.id], blocked ? "被保护伞挡下" : "行动生效");
       if (kind === "remove" || !blocked) mark(game, actor);
       if (!blocked && kind === "frame") mark(game, target, "frame");
@@ -499,10 +511,12 @@ function resolveNight(game, now) {
   for (const actor of corrupt(game)) {
     if (game.nightChoices[actor.id]?.kind !== "escape") continue;
     if (!pay(game, actor, "escape")) {
+      recordNightResult(game, actor, "escape", "failed");
       note(game, actor.id, "warning", "余额不足，本次出逃未能执行。");
       continue;
     }
     const blocked = game.follow?.target === actor.id && actor.role !== "police";
+    recordNightResult(game, actor, "escape", blocked ? "blocked" : "applied");
     behavior(game, actor, "出逃", [], blocked ? "口岸封锁，出逃失败" : "出逃成功");
     if (blocked) {
       mark(game, actor);
@@ -678,6 +692,7 @@ export function viewFor(game, id, now = game.opened) {
     prelude: preludeOptions(game, viewer, now),
     preludeChoice: ownPrelude ?? null,
     night,
+    nightResults: viewer.nightResults || [],
     ...(night.length ? { nightCosts: Object.fromEntries(night.map((kind) => [kind, costOf(game, viewer, kind)])) } : {}),
     nightChoice: ownNight ?? null,
     freeAction: side === "corrupt" && viewer.favorNight === game.day,

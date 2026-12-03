@@ -229,7 +229,7 @@ test("the outbound request gate blocks an out-of-faction message and diagnoses i
   assert(!JSON.stringify(reports).includes("unit-secret"));
 });
 
-test("stranger DMs use scoped writing while confirmed teammates can share facts", async (t) => {
+test("stranger DMs make a decision with this seat's facts and the current conversation", async (t) => {
   const game = createMatch(botNames, 3297970325, 0);
   const police = role(game, "police");
   const political = role(game, "political");
@@ -240,7 +240,8 @@ test("stranger DMs use scoped writing while confirmed teammates can share facts"
   const other = dmKey(police.id, political.id);
   const incoming = [{ channel, id: 1, actor: executive.id, text: "你到底是什么身份？" }];
   const allyLine = { channel: other, id: 1, actor: political.id, text: "队友握有关键线索389" };
-  const base = { view, channel, purpose: "speech", incoming, mustReply: true, threads: { public: [], [channel]: incoming } };
+  const base = { view, channel, purpose: "speech", incoming, mustReply: true, canPublicPost: true,
+    threads: { public: [], [channel]: incoming } };
   const requests = [];
   t.mock.method(globalThis, "fetch", async (_url, options) => {
     const packet = JSON.parse(options.body);
@@ -256,8 +257,18 @@ test("stranger DMs use scoped writing while confirmed teammates can share facts"
   const peer = { ...base, channel: other, incoming: [allyLine], threads: { public: [], [other]: [allyLine] } };
   await callModel(env, peer);
   assert.equal(playable(peer, { text: "我是祁同伟。我手里100万。" }).text, "我是祁同伟。我手里100万。");
-  assert.deepEqual(requests.map(({ model }) => model), ["doubao-seed-character-260628", "qwen3.7-plus"]);
+  assert.deepEqual(requests.map(({ model }) => model), ["qwen3.7-plus", "qwen3.7-plus"]);
   assert.equal(requests[1].prompt.self.role, "police");
-  assert.equal(requests[0].prompt.dmChat[0].text, incoming[0].text);
-  assert.doesNotMatch(JSON.stringify(requests[0].prompt), /公安厅长|政法委书记|祁同伟|高育良|私有记号701|队友握有关键线索389|"self"|"ownEvidence"|"privateNotices"/);
+  assert.equal(requests[0].prompt.threads[channel][0].text, incoming[0].text);
+  assert(requests[0].prompt.knownFacts.personalNotices.some(({ text }) => text === "私有记号701"));
+  assert.doesNotMatch(JSON.stringify(requests[0].prompt), /队友握有关键线索389/);
+
+  const threat = "如果你继续拿这件事压我，我马上就去公屏说清楚。";
+  assert.equal(playable(draft, { text: threat }).text, threat);
+  const commitment = "我现在就去公屏说清楚。";
+  assert.equal(playable(draft, { text: commitment }), null);
+  const publicPost = executive.id + "号，有线索就放到桌面上来，咱们一起核对。";
+  assert.deepEqual(playable(draft, { text: commitment, publicPost }), { text: commitment, publicPost });
+  assert.equal(playable({ ...draft, canPublicPost: false }, { text: commitment, publicPost }), null);
+  assert.equal(playable(draft, { text: commitment, publicPost: "我是公安厅长，我有一张指向1号的证据。" }), null);
 });
