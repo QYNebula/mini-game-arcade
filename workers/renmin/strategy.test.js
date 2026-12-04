@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botNames, timing } from "../../games/renmin/online/catalog.js";
-import { advance, applyChoice, chatExportScope, createMatch, viewFor } from "./match.js";
-import { callModel, fallback, playable } from "./agents.js";
+import { advance, applyChoice, chatExportScope, createMatch, nightPlanOptions, viewFor } from "./match.js";
+import { callModel, fallback, plannedChoice, playable } from "./agents.js";
 import { flushEvidenceDiagnostics } from "./diagnostics.js";
+import { buildSeatFacts, expiredEvidenceRule, morningEvidence } from "./facts.js";
 import { agentMemory, auditConversation, auditIntent, bindRoleAgents, decisionRevision, describeAuditState,
-  newEvidenceReport, rememberDiscussion, reviewTactics, roleProfiles, roundFacts, sameDayAction } from "./strategy.js";
+  newEvidenceReport, nightPlanRevision, rememberDiscussion, reviewTactics, roleProfiles, roundFacts, sameDayAction, saveProposal } from "./strategy.js";
 
 const make = () => createMatch(botNames, 252741, 0);
 const speech = (game, mind, channel, text, more = {}) => {
@@ -16,6 +17,92 @@ const speech = (game, mind, channel, text, more = {}) => {
     threads: { public: [] }, incoming, intent: auditIntent(view, incoming), round: roundFacts(view, mind), ...more,
   };
 };
+
+test("QQ8E2V keeps the evidence handoff valid after its target escapes without exposing the recipient", async (t) => {
+  const game = createMatch(botNames, 591706100, 0,
+    ["executive", "director", "judge", "political", "chair", "investigator", "worker", "police", "secretary"]);
+  advance(game, game.until);
+  assert(applyChoice(game, 7, { type: "prelude", kind: "survey", deliver: true }, game.opened));
+  advance(game, game.until);
+  assert(applyChoice(game, 5, { type: "night", kind: "escape" }, game.opened));
+  advance(game, game.until);
+  for (const day of [2, 3]) {
+    assert(applyChoice(game, 2, { type: "dayAction", kind: "intel", target: 4 }, game.until));
+    if (day === 3) assert(applyChoice(game, 1, { type: "prelude", kind: "transfer" }, game.opened));
+    advance(game, game.until);
+    advance(game, game.until);
+  }
+  assert.equal(game.players[4].status, "escaped");
+  assert.equal(viewFor(game, 1).self.allegiance, "audit");
+  assert.equal(viewFor(game, 1).inbox.findLast(({ action }) => action === "transfer").target, 5);
+  assert.equal(viewFor(game, 1).inbox.some(({ holder }) => holder === 2), false);
+  const evidence = morningEvidence(game, 2);
+  const view = viewFor(game, 6);
+  const knownFacts = buildSeatFacts(view, { reports: [{ day: 4, channel: "audit", actor: 2, id: 1, evidence }] });
+  const context = speech(game, {}, "dm:1:6", "5号已经出逃了，我移交他的证据还能站队吗？",
+    { seat: 6, view, round: undefined, knownFacts });
+  t.mock.method(globalThis, "fetch", async (_, options) => {
+    const { messages } = JSON.parse(options.body);
+    const packet = JSON.parse(messages.at(-1).content);
+    assert.equal(packet.knownFacts.evidence[0].count, 2);
+    assert.deepEqual(packet.knownFacts.identities[1], { seat: 2, role: "director", basis: "teammate" });
+    assert.deepEqual(packet.knownFacts.identities[3], { seat: 4, basis: "unknown" });
+    assert.equal(packet.threads.audit, undefined);
+    return Response.json({ choices: [{ message: { content: '{"report":"transfer"}' } }] });
+  });
+  const response = await callModel({ DASHSCOPE_API_KEY: "fixture" }, context);
+  assert.deepEqual(playable(context, response.choice), { text: expiredEvidenceRule });
+  assert.equal(playable(context, { text: "5号已出逃，规则上不存在向纪检移交证据的路径。" }), null);
+  assert.equal(playable(context, { text: "2号手上已经有针对5号的两张证据。" }), null);
+  assert(playable(context, { text: "5号已经离场，不能用证据拘捕他，但仍可移交这张牌。" }));
+});
+
+test("K5U8JR submits the chief's revised plan and awards the second card to its designated officer", () => {
+  const game = createMatch(botNames, 3428989595, 0,
+    ["investigator", "political", "executive", "worker", "police", "secretary", "director", "chair", "judge"]);
+  advance(game, game.until);
+  assert(applyChoice(game, 4, { type: "prelude", kind: "survey", deliver: true }, game.opened));
+  advance(game, game.until);
+  advance(game, game.until);
+  const mind = {};
+  saveProposal(mind, 2, { kind: "intel", target: 2, targets: [2, 3] }, 10);
+  const message = { id: 11, channel: "audit", day: 2, actor: 1, text: "我有1张针对2号的证据，来自群众调查。建议跟踪2号，由我收证。" };
+  const context = speech(game, mind, "audit", message.text, { seat: 7 });
+  const facts = buildSeatFacts(context.view, { threads: { audit: [message] } });
+  assert.deepEqual(facts.openingCorrupt, [{ target: 2, holder: 1, basis: "player_report", source: "群众调查" }]);
+  const revised = playable({ ...context, knownFacts: facts }, { proposal: { kind: "follow", target: 2, member: 1 } });
+  saveProposal(mind, 2, revised.tactics.proposal, 13, { messageId: 11, channel: "audit", seat: 1 });
+  const view = viewFor(game, 7, game.until);
+  const formal = { view, purpose: "dayAction", round: roundFacts(view, mind) };
+  const action = plannedChoice(formal);
+  assert.deepEqual(action, { type: "dayAction", kind: "follow", target: 2, member: 1 });
+  assert.equal(mind.proposal.job, 13);
+  assert(applyChoice(game, 7, action, game.until));
+  advance(game, game.until);
+  advance(game, game.until);
+  assert.deepEqual(viewFor(game, 1).cards.map(({ target, source }) => [target, source]), [[2, "群众调查"], [2, "跟踪"]]);
+});
+
+test("the chair can commit to a free escape at discussion and re-evaluate if followed", () => {
+  const game = createMatch(botNames, 19, 0,
+    ["chair", "political", "executive", "worker", "police", "secretary", "director", "investigator", "judge"]);
+  const view = viewFor(game, 1);
+  const plan = playable({ view, channel: "corrupt", purpose: "speech", nightPlanning: nightPlanOptions(game, 1) }, {
+    text: "今晚用人脉省下出逃费用。",
+    nightPlan: { prelude: { kind: "favor" }, night: { kind: "escape" } },
+  });
+  assert.deepEqual(plan.nightPlan, { prelude: { kind: "favor" }, night: { kind: "escape" } });
+  const memory = { nightPlan: { ...plan.nightPlan, day: 1, revision: nightPlanRevision(view) } };
+  advance(game, game.until);
+  const prelude = plannedChoice({ view: viewFor(game, 1), purpose: "prelude", memory });
+  assert.equal(prelude.kind, "favor");
+  assert(applyChoice(game, 1, prelude, game.opened));
+  advance(game, game.until);
+  const night = viewFor(game, 1);
+  assert.equal(night.nightCosts.escape, 0);
+  assert.equal(plannedChoice({ view: night, purpose: "night", memory }).kind, "escape");
+  assert.equal(plannedChoice({ view: { ...night, followed: 1 }, purpose: "night", memory }), null);
+});
 
 test("the chief can change a raid discussed in a DM and still submit a separate team plan", async (t) => {
   const game = make();

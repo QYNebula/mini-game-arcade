@@ -1,4 +1,4 @@
-import { auditMembers, auditTargetAllowed, dayActions, intelTargets, roles } from "../../games/renmin/online/catalog.js";
+import { auditMembers, auditTargetAllowed, dayActions, intelTargets, nightActions, roles, skillActions } from "../../games/renmin/online/catalog.js";
 import { morningEvidence } from "./facts.js";
 
 export const roleProfiles = {
@@ -191,6 +191,45 @@ export function sameDayAction(left, right) {
   return targets.length > 0 && targets.length === other.length && targets.every((id) => other.includes(id));
 }
 
+export function saveProposal(mind, day, action, job, evidence) {
+  if (!action) {
+    delete mind.proposal;
+    return null;
+  }
+  const before = mind.proposal;
+  if (before?.day === day && sameDayAction(before, action)) return before;
+  mind.proposal = { ...action, day, job, ...(evidence ? { evidence } : {}) };
+  return mind.proposal;
+}
+
+export function nightPlanRevision(view) {
+  return JSON.stringify([view.followed, view.self.allegiance, view.seats.map(({ status }) => status),
+    view.inbox.filter(({ kind }) => kind === "warning").at(-1), view.cards]);
+}
+
+export function checkNightPlan(context, proposal) {
+  const { view, nightPlanning } = context;
+  if (!nightPlanning || !proposal || typeof proposal !== "object" || Array.isArray(proposal)) return null;
+  const { prelude, night } = proposal;
+  const result = {};
+  if (prelude !== undefined) {
+    if (!nightPlanning.prelude.includes(prelude?.kind) || skillActions[prelude.kind].target &&
+        visibleSeat(view, prelude.target)?.status !== "active" ||
+        prelude.kind === "survey" && prelude.deliver !== undefined && typeof prelude.deliver !== "boolean") return null;
+    const { kind, target, deliver } = prelude;
+    result.prelude = { kind, ...(skillActions[kind].target ? { target } : {}), ...(kind === "survey" ? { deliver: deliver === true } : {}) };
+  }
+  if (night !== undefined) {
+    const { kind, target } = night ?? {};
+    if (typeof kind !== "string" || !Object.hasOwn(nightActions, kind) || nightPlanning.balance === null) return null;
+    if (nightPlanning.balance < nightActions[kind].cost &&
+        !(nightPlanning.canWaiveFee && (result.prelude?.kind === "favor" || view.freeAction))) return null;
+    if (nightActions[kind].target && (target === view.self.id || visibleSeat(view, target)?.status !== "active")) return null;
+    result.night = { kind, ...(nightActions[kind].target ? { target } : {}) };
+  }
+  return result.prelude || result.night ? result : null;
+}
+
 export function newEvidenceReport(game, holder, claims = morningEvidence(game, holder)) {
   return claims.map(({ target, added, total, sources }) => {
     const expired = game.players[target - 1].status !== "active";
@@ -335,8 +374,9 @@ export function decisionRevision(context) {
       { ...skill, choice: null } : skill);
     return JSON.stringify([{ ...round, skills }, view.auditChoice, view.cards, view.inbox]);
   }
-  const recent = context.purpose === "dayAction" ? Object.entries(context.threads || {})
+  const planning = ["dayPlan", "dayAction"].includes(context.purpose);
+  const recent = planning ? Object.entries(context.threads || {})
     .map(([channel, messages]) => [channel, messages.at(-1)?.id]) : undefined;
-  const note = context.purpose === "dayAction" ? context.memory?.notes?.at(-1) : undefined;
-  return JSON.stringify([round ?? null, view.auditChoice, recent, note]);
+  const note = planning ? context.memory?.notes?.at(-1) : undefined;
+  return JSON.stringify([round ?? null, view.auditChoice, recent, note, planning ? context.knownFacts?.evidence : undefined]);
 }

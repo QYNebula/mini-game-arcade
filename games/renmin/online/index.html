@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#151b20">
   <meta name="description" content="九席联机身份桌游，真人和电脑同桌。">
   <title>人民的名义 · 联机试玩</title>
-  <link rel="stylesheet" href="table.css?v=2">
+  <link rel="stylesheet" href="table.css?v=3">
   <script src="room-client.js" defer></script>
-  <script src="table.js?v=5" type="module"></script>
+  <script src="table.js?v=6" type="module"></script>
 </head>
 <body>
   <header class="masthead">
@@ -66,9 +66,11 @@
       <div class="round-actions">
         <span class="clock" id="clock" aria-live="off"></span>
         <button type="button" class="compact" id="extend-discussion" hidden>＋1 分钟</button>
+        <button type="button" class="compact" id="finish-discussion" aria-pressed="false" aria-describedby="discussion-status" hidden>完毕</button>
         <button type="button" class="quiet jump-action" id="jump-action">行动</button>
       </div>
     </div>
+    <p class="muted discussion-status" id="discussion-status" role="status" hidden></p>
     <div class="status-banner" id="pause-note" role="status" hidden></div>
     <div class="winner-banner" id="winner" hidden></div>
     <div class="game-grid">
@@ -119,7 +121,7 @@
         <button id="rules-quick" type="button" aria-pressed="true" aria-controls="rules-content">速查摘要</button>
         <button id="rules-full" type="button" aria-pressed="false" aria-controls="rulebook">查看完整规则</button>
       </div>
-      <a class="rules-download" href="rulebook.docx?v=2026-12-03" download="人民的名义-桌游规则书.docx">下载 Word</a>
+      <a class="rules-download" href="rulebook.docx?v=2026-12-04" download="人民的名义-桌游规则书.docx">下载 Word</a>
     </div>
     <div class="sheet-body rules-scroll" id="rules-scroll" role="region" aria-label="规则内容" tabindex="0">
       <div id="rules-content"></div>

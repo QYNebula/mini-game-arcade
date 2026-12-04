@@ -318,6 +318,10 @@ function heldForTransfer(game, player) {
 
 export function preludeOptions(game, player, now = game.opened) {
   if (!live(player) || game.phase !== "prelude" || now >= game.until || Object.hasOwn(game.preludeChoices, player.id)) return [];
+  return preludeSkills(game, player);
+}
+
+function preludeSkills(game, player) {
   if (player.role === "worker" && heldForTransfer(game, player)) return ["transfer", "hold"];
   if (player.used) return [];
   switch (player.role) {
@@ -336,9 +340,10 @@ function transfer(game, actor, card) {
   card.holder = receiver.id;
   recordEvidence(game, card, actor.id);
   if (actor.role === "executive") actor.used = true;
-  note(game, actor.id, "skill", "证据已移交给纪检方。");
+  note(game, actor.id, "skill", "证据已移交给纪检方。", { action: "transfer", target: card.target, source: card.source });
   supportAudit(game, actor);
-  note(game, receiver.id, "evidence", "系统向你移交了一张针对" + seat(game, card.target) + "的【证据】。");
+  note(game, receiver.id, "evidence", "系统向你移交了一张针对" + seat(game, card.target) + "的【证据】。",
+    { action: "transfer", target: card.target, source: card.source });
   return true;
 }
 
@@ -417,6 +422,17 @@ function escapeEstimate(game, player) {
   const fee = costOf(game, player, "escape");
   const balance = player.money + income;
   return { income, fee, portable: balance >= fee ? balance - fee : null, goal };
+}
+
+export function nightPlanOptions(game, id) {
+  const player = find(game, id);
+  if (!live(player) || !["day", "prelude"].includes(game.phase)) return undefined;
+  const prelude = preludeSkills(game, player);
+  const escape = escapeEstimate(game, player);
+  const balance = escape ? player.money + escape.income : null;
+  if (!prelude.length && balance === null) return undefined;
+  const costs = balance === null ? undefined : Object.fromEntries(Object.entries(nightActions).map(([kind, action]) => [kind, action.cost]));
+  return { prelude, balance, costs, canWaiveFee: prelude.includes("favor") || player.favorNight === game.day };
 }
 
 function pay(game, player, kind) {

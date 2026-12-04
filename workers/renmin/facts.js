@@ -1,6 +1,7 @@
 import { roles } from "../../games/renmin/online/catalog.js";
 
 const originalCorruptionSources = new Set(["群众调查", "告密者"]);
+export const expiredEvidenceRule = "目标离场后，证据不能用于拘捕。持牌人仍可在技能允许的窗口移交，裁判照常结算站队。";
 const side = (seat) => roles[seat?.role]?.faction;
 const isSeat = (id) => Number.isInteger(id) && id >= 1 && id <= 9;
 
@@ -110,9 +111,14 @@ function teammateReports(view, threads) {
   return claims;
 }
 
-export function buildSeatFacts(view, { threads = {}, reports = [], choices = [] } = {}) {
+export function buildSeatFacts(view, { threads = {}, reports = [], choices = [], remembered = [] } = {}) {
   const claims = teammateReports(view, threads);
   if (peerInTeamChannel(view, "audit") === 0) {
+    for (const entry of remembered) {
+      const key = entry.holder + "/" + entry.target;
+      if (peerInTeamChannel(view, entry.channel) !== null && !claims.has(key) &&
+          side(view.seats.find(({ id }) => id === entry.holder)) === "audit") claims.set(key, entry);
+    }
     for (const report of reports) {
       if (report.channel !== "audit" || report.day > view.day ||
           side(view.seats.find(({ id }) => id === report.actor)) !== "audit" || !Array.isArray(report.evidence)) continue;
@@ -137,7 +143,15 @@ export function buildSeatFacts(view, { threads = {}, reports = [], choices = [] 
     if (!original || trust[known.get(entry.target)?.basis] >= trust[entry.basis]) continue;
     known.set(entry.target, { target: entry.target, basis: entry.basis, holder: entry.holder, source: original.source });
   }
+  const informants = new Set((view.inbox ?? []).filter(({ informant }) => isSeat(informant)).map(({ informant }) => informant));
+  const identities = view.seats.map((seat) => {
+    if (seat.role) return { seat: seat.id, role: seat.role, basis: seat.id === view.self.id ? "own" : seat.revealed ? "public" : "teammate" };
+    if (informants.has(seat.id)) return { seat: seat.id, role: "executive", basis: "private_notice" };
+    return { seat: seat.id, basis: "unknown" };
+  });
   return { evidence, openingCorrupt: [...known.values()],
+    identities, expiredEvidenceTargets: [...new Set(evidence.map(({ target }) => target))].filter((target) =>
+      view.seats.find(({ id }) => id === target)?.status !== "active"),
     personalNotices: (view.inbox ?? []).slice(-16), submittedChoices: choices.slice(-12), auditOutcomes: view.auditHistory ?? [],
     latestNight: view.nightResults?.findLast(({ day }) => day === view.day - 1) ?? null };
 }
@@ -178,11 +192,16 @@ function nightConflict(latest, clause) {
 }
 
 export function factConflict(context, text) {
-  if (typeof text !== "string" || peerInTeamChannel(context.view, context.channel) === null) return null;
+  if (typeof text !== "string") return null;
+  const team = peerInTeamChannel(context.view, context.channel) !== null;
   const facts = context.knownFacts ?? context.facts ?? buildSeatFacts(context.view, { threads: context.threads, choices: context.memory?.choices });
   for (const sentence of clauses(text)) {
     if (/[?？]$/.test(sentence)) continue;
     for (const clause of sentence.split(/[，,]/)) {
+      if (/出逃|离场|失效/.test(sentence) &&
+          /(?:不能|不可|无法|不允许|不存在|不会)[^、]{0,17}(?:移交|收证|推送.{0,8}证据)|移交.{0,12}(?:无法执行|不成立)/.test(clause)) {
+        return expiredEvidenceRule;
+      }
       if (uncertain.test(clause)) continue;
       if (/群众调查(?:的证据|来源)?(?:仅|只)(?:能)?(?:证明|证实|确认).{0,13}持(?:有)?【违法】/.test(clause)) {
         return "群众调查只抽取仍在场的开局腐败成员。若牌的来源已经确认，就能判断目标属于开局腐败方。";
@@ -191,9 +210,26 @@ export function factConflict(context, text) {
         const basis = context.view.intelBasis === "behavior" ? "是否实际实施违法行为" : "结束时是否持有【违法】";
         return "情报只返回上一夜" + basis + "。职务和站队仍需靠其他线索推断。";
       }
-      const conflict = countConflict(context, facts, clause) ?? nightConflict(facts.latestNight, clause);
+      const conflict = team && (countConflict(context, facts, clause) ?? nightConflict(facts.latestNight, clause));
       if (conflict) return conflict;
     }
   }
   return null;
+}
+
+export function disclosesTeamEvidence(context, text) {
+  if (peerInTeamChannel(context.view, context.channel) !== null) return false;
+  for (const row of context.knownFacts?.evidence ?? []) {
+    if (row.holder === context.view.self.id || !["confirmed_report", "player_report"].includes(row.basis)) continue;
+    const holder = context.view.seats.find(({ id }) => id === row.holder);
+    const title = roles[holder?.role]?.name;
+    const name = roles[holder?.role]?.character;
+    for (const sentence of clauses(text)) {
+      const named = sentence.includes(row.holder + "号") || title && sentence.includes(title) || name && sentence.includes(name);
+      const subject = sentence.includes(row.target + "号") || /移交|那张|这张/.test(sentence);
+      const receipt = /(?:持有|有|拿到|收到|拿走|收走|获得|移交给|交到).{0,18}(?:证据|牌)|(?:证据|牌).{0,10}(?:在|给|被|由|到了)/;
+      if (named && subject && receipt.test(sentence.replace(/证据吗|牌吗/, ""))) return true;
+    }
+  }
+  return false;
 }

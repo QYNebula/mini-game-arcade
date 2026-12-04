@@ -2,11 +2,59 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { botNames } from "../../games/renmin/online/catalog.js";
 import { callModel, configuredModel, playable, updateReads } from "./agents.js";
-import { budgetReason, dmKey, jobPriority, jobTime, queueJob, queueOutreach, queuePublicNotice, queueReply, spoken } from "./discussion.js";
-import { createMatch, viewFor } from "./match.js";
+import { accelerateDiscussion, budgetReason, discussionProgress, dmKey, jobPriority, jobTime, queueAuditContact, queueJob, queueOutreach,
+  queuePublicNotice, queueReply, setDiscussionReady, spoken } from "./discussion.js";
+import { advance, createMatch, faction, viewFor } from "./match.js";
 
 const make = () => createMatch(botNames, 48096, 0);
 const role = (game, key) => game.players.find((player) => player.role === key);
+
+test("all live humans can end discussion after pending responses and skill decisions", () => {
+  const game = make();
+  const now = 4000;
+  const deadline = game.until;
+  const seats = game.players.map(({ id }) => ({ kind: id <= 3 ? "human" : "computer" }));
+  game.players[2].status = "escaped";
+  const match = { game, jobs: [], jobId: 0 };
+  const optional = queueJob(match, 4, "speech", now + 5000, { channel: "audit" });
+  const skill = queueJob(match, 5, "auditSkill", now + 10_000);
+  const reply = queueJob(match, 6, "speech", now + 5000, { channel: "dm:1:6", reply: { actor: 1 }, priority: 0 });
+
+  assert(!setDiscussionReady(match, seats, now, 3, true));
+  assert(!setDiscussionReady(match, seats, now, 4, true));
+  assert(setDiscussionReady(match, seats, now, 1, true));
+  assert.deepEqual(discussionProgress(match, seats, now, 1), { finished: 1, total: 2, ready: true, waiting: false });
+  assert(!accelerateDiscussion(match, seats, now));
+  assert.equal(skill.due, now + 10_000);
+  assert(setDiscussionReady(match, seats, now, 2, true));
+  assert(!accelerateDiscussion(match, seats, now));
+  assert.equal(game.until, deadline);
+  assert.equal(jobTime(match, reply), now);
+  assert.equal(jobTime(match, optional), Infinity);
+  assert(setDiscussionReady(match, seats, now, 1, false));
+  assert(!accelerateDiscussion(match, seats, now));
+  assert(Number.isFinite(jobTime(match, optional)));
+  assert(setDiscussionReady(match, seats, now, 1, true));
+  match.jobs = [optional];
+  assert(accelerateDiscussion(match, seats, now));
+  assert(advance(game, now));
+  assert.equal(game.phase, "prelude");
+});
+
+test("a public invitation goes to a real audit seat as a single private contact", () => {
+  const game = make();
+  const actor = game.players.find((player) => faction(player) === "middle").id;
+  const chief = role(game, "director");
+  const seats = game.players.map(({ id }) => ({ kind: id === actor ? "human" : "computer" }));
+  const match = { game, jobs: [], jobId: 0 };
+  const message = { actor, channel: "public", id: 3, text: "有纪检的愿意私信我吗？我有一条线索。" };
+  assert(queueAuditContact(match, seats, message, 1000));
+  assert(queueAuditContact(match, seats, { ...message, id: 4 }, 3000));
+  assert.equal(match.jobs.length, 1);
+  assert.equal(match.jobs[0].seat, chief.id);
+  assert.equal(match.jobs[0].channel, undefined);
+  assert.deepEqual(match.jobs[0].invitation, { peer: actor, messageId: 3 });
+});
 
 test("reserve model calls for human team conversations and then formal actions", () => {
   const audit = { purpose: "speech", channel: "audit", reply: { actor: 1 }, priority: 2 };

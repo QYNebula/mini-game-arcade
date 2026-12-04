@@ -1,8 +1,8 @@
 import { auditMembers, auditTargetAllowed, dayActions, intelLimit, nightActions, playerAlias, roles, skillActions } from "../../games/renmin/online/catalog.js";
 import { describeSentInput } from "./diagnostics.js";
-import { buildSeatFacts, factConflict } from "./facts.js";
+import { buildSeatFacts, disclosesTeamEvidence, expiredEvidenceRule, factConflict } from "./facts.js";
 import { roomRulings, rulebook, rulebookVersion } from "./rulebook.js";
-import { auditIntent, checkProposal, checkRegistration, describeAction, describeAuditState, describeRuleState,
+import { auditIntent, checkNightPlan, checkProposal, checkRegistration, describeAction, describeAuditState, describeRuleState, nightPlanRevision,
   outsideTeamDm, roleProfiles, teamConversation } from "./strategy.js";
 
 const seatInstructions = [
@@ -12,6 +12,7 @@ const seatInstructions = [
 
 const rulesByAction = {
   auditSkill: ["day", "auditRoles", "cards"],
+  dayPlan: ["day", "auditActions", "auditRoles", "cards", "middleRoles"],
   dayAction: ["day", "auditActions", "auditRoles", "cards"],
   prelude: ["night", "corruptRoles", "middleRoles"],
   night: ["night", "corruptRoles"],
@@ -19,7 +20,7 @@ const rulesByAction = {
 };
 
 const rulesByFaction = {
-  audit: ["day", "auditActions", "auditRoles", "cards"],
+  audit: ["day", "auditActions", "auditRoles", "cards", "middleRoles"],
   corrupt: ["night", "corruptRoles"],
   middle: ["cards", "middleRoles"],
 };
@@ -37,6 +38,12 @@ function governingRules({ view, purpose }) {
   const previous = roomRulings(view);
   return [seatInstructions, edition, ...chapters,
     ...(previous.length ? ["本房间沿用开局时的规则，以下条款在本局优先。", ...ruleLines(previous)] : [])].join("\n");
+}
+
+function askedAboutExpiredEvidence(context) {
+  const line = context.incoming?.at(-1)?.text || "";
+  return /移交|交给纪检|交证|转交/.test(line) &&
+    (/出逃|离场|失效|站队/.test(line) || seatFacts(context).expiredEvidenceTargets?.some((id) => line.includes(id + "号")));
 }
 
 const writingRulebook = [edition, ...ruleLines(rulebook.chat.rules)].join("\n");
@@ -170,6 +177,8 @@ function speech(context, targets) {
     return view.self.money >= 500 ? "我这边留得出一笔钱。天黑前先说说谁会盯着我们。" : "我打算先攒一晚。大家别把口岸的事拿到公屏说。";
   }
   if (channel.startsWith("dm:")) {
+    if (askedAboutExpiredEvidence(context)) return expiredEvidenceRule;
+    if (context.invitation && context.initiated) return "你在找愿意核对线索的人。说说你掌握了哪一条，我们先从能验证的开始。";
     if (context.plan?.move === "offer") return "我有条线索想找你谈。你愿意先说说你能做什么吗？";
     if (privateNegotiation(context) && negotiationTerms(view, channel).informant) {
       return "你手里那张牌，我清楚。你愿意先留在手里，我可以就你关心的事给个能核实的说法。你想确认哪一件？";
@@ -211,6 +220,7 @@ export function fallback(context) {
       return { ...(proposal && { proposal }), ...(registration && { registration }) };
     }
     if (context.outreach) {
+      if (context.invitation) return { peer: context.invitation.peer, move: "ask" };
       const peer = opposing.find((seat) => view.cards.some((card) => card.target === seat.id))?.id;
       return peer ? { peer, move: "offer" } : { move: "quiet" };
     }
@@ -220,7 +230,7 @@ export function fallback(context) {
     }
     return { text: speech(context, opposing) };
   }
-  if (purpose === "dayAction") return context.round?.proposal || auditDecision(context, opposing);
+  if (purpose === "dayAction" || purpose === "dayPlan") return context.round?.proposal || auditDecision(context, opposing);
   if (purpose === "rescue") return { use: knownSide(view.seats.find((seat) => seat.id === view.detention.target)) === "corrupt" };
   if (!opponent) return hold;
 
@@ -313,6 +323,7 @@ const reportedSpeech = /(?:刚才|刚刚|方才|先前|之前|此前|前面|昨�
 
 function verifySpeech(context, response, reject) {
   const { view, channel } = context;
+  if (!response.text && response.report === "transfer" && askedAboutExpiredEvidence(context)) return { text: expiredEvidenceRule };
   if (context.round && !response.text && ["current", "skill", "outcome", "rules"].includes(response.report)) {
     return { text: describeAuditState(context, response.report) };
   }
@@ -343,7 +354,13 @@ function verifySpeech(context, response, reject) {
     if (/监听.{0,10}(?:没触发|未触发|没结果|没有结果|无果)/.test(normalized) &&
         !view.inbox.some((note) => note.kind === "hacker" && note.day === view.day - 1)) return reject("unverified_listening_result");
   }
-  if (outsideTeamDm(view, channel) && !safePublicLine(view, text)) return reject("private_identity_or_card",
+  const dm = outsideTeamDm(view, channel);
+  if (dm) {
+    const peer = channel.split(":").slice(1).map(Number).find((id) => id !== view.self.id);
+    const addressed = Number(/^([1-9])号[,，:：]/.exec(normalized)?.[1]);
+    if (addressed && addressed !== peer) return reject("wrong_dm_peer", "这条私信发给" + peer + "号，请直接对这个座位说话。");
+  }
+  if (dm && (!safePublicLine(view, text) || disclosesTeamEvidence(context, text))) return reject("private_identity_or_card",
     "用座位号称呼对方，围绕他提出的条件回应，把尚未公开的身份和具体底牌留在自己手中。");
   if (channel !== "public") return { text };
   if (!safePublicLine(view, text)) return reject("private_identity_or_card");
@@ -390,7 +407,8 @@ function negotiate(context, response, reject) {
   if (!context.canPublicPost) return committed ?
     reject("public_post_unavailable", "这次只能在当前私信内回应。可以谈条件或保留判断。") : reply;
   const publicContext = { ...context, channel: "public", round: undefined, incoming: [], ownRemarks: [] };
-  const post = publication && verifySpeech(publicContext, { text: publication }, () => null);
+  const post = publication && !disclosesTeamEvidence(publicContext, publication) &&
+    verifySpeech(publicContext, { text: publication }, () => null);
   const copied = post && (context.threads?.[context.channel] || []).some(({ text }) =>
     typeof text === "string" && text.length >= 12 && post.text.includes(text));
   if (!post || copied) return committed ? reject("public_post_requires_text",
@@ -457,20 +475,23 @@ export function playable(context, response, reject = () => null) {
         context.round.rules.regularToday) return reject("incorrect_rule", ruleFeedback(context, key));
   }
   if (purpose === "speech") {
-    if (response.move === "quiet" && !context.mustReply && !context.plan) return { quiet: true };
+    const nightPlan = !roleplaySpeech(context) && !context.outreach && checkNightPlan(context, response.nightPlan);
+    if (response.move === "quiet" && !context.mustReply && !context.plan) return { quiet: true, ...(nightPlan ? { nightPlan } : {}) };
     if (context.outreach) {
       const { move, peer } = response;
       if (typeof move !== "string" || !Object.hasOwn(privateMoves, move) || move === "offer" && !view.cards.length) {
         return reject("invalid_dm_plan");
       }
       if (!active(view).some((seat) => seat.id === peer)) return reject("invalid_dm_plan");
+      if (context.invitation && peer !== context.invitation.peer) return reject("invalid_dm_plan");
       return { plan: { move }, contact: peer };
     }
-    if (privateNegotiation(context)) return negotiate(context, response, reject);
-    return roleplaySpeech(context) ? verifySpeech(context, response, reject) : teamSpeech(context, response, reject);
+    const line = privateNegotiation(context) ? negotiate(context, response, reject) :
+      roleplaySpeech(context) ? verifySpeech(context, response, reject) : teamSpeech(context, response, reject);
+    return line && nightPlan ? { ...line, nightPlan } : line;
   }
   if (purpose === "rescue") return typeof response.use === "boolean" ? { type: purpose, use: response.use } : reject("invalid_action");
-  if (purpose === "dayAction") {
+  if (purpose === "dayAction" || purpose === "dayPlan") {
     const proposal = checkProposal(view, response.kind === "confirm" ? context.round?.proposal : response);
     const reason = Number.isSafeInteger(response.reasonMessage) && context.threads?.audit?.find((row) => row.id === response.reasonMessage);
     return proposal ? { ...proposal, type: purpose, ...(reason ? { reasonMessage: reason.id } : {}) } :
@@ -487,11 +508,22 @@ export function playable(context, response, reject = () => null) {
   if (kind === "survey" && response.deliver !== undefined && typeof response.deliver !== "boolean") {
     return reject("invalid_action", correction);
   }
-  return { type: purpose, kind, ...(choices[kind].target ? { target: response.target } : {}), deliver: response.deliver === true };
+  const nightPlan = purpose === "prelude" && response.night && checkNightPlan(context, { prelude: response, night: response.night });
+  return { type: purpose, kind, ...(choices[kind].target ? { target: response.target } : {}), deliver: response.deliver === true,
+    ...(nightPlan ? { nightPlan } : {}) };
+}
+
+export function plannedChoice(context) {
+  if (context.purpose === "dayAction" && context.round?.proposal) return playable(context, { kind: "confirm" });
+  const plan = context.memory?.nightPlan;
+  if (!["prelude", "night"].includes(context.purpose) || plan?.day !== context.view.day ||
+      plan.revision !== nightPlanRevision(context.view)) return null;
+  return playable(context, plan[context.purpose]);
 }
 
 const instructions = {
   auditSkill: '从 actionOptions.kinds 选择一个 kind。例 {"kind":"hold"} 保留次数。突袭和黑客须填整数 target，选自 actionOptions.targets。',
+  dayPlan: "你是今日拍板者。现在定下本轮的行动方案，供讨论和正式提交。以最新线索选择，不重复查询已确认的状态。intel 填 targets，arrest 或 follow 填 target 和 member。证据不足时用跟踪积累，跟踪取证查夜末状态。若依据纪检群消息，可填 reasonMessage。",
   dayAction: "你是今天的拍板者。读最新裁判记录、阵营讨论和 discussionNotes。当前草案仍合理就填 kind=confirm。有新论据时从 actionOptions.kinds 改选 kind。intel 用 targets 传一至 intelMaxTargets 个不同座位号码；arrest 和 follow 用 target 指定目标，用 member 指定执行人或收证人。如果因纪检群一条消息改案，可填该消息的 reasonMessage（消息 id）。",
   night: "在 actionOptions.kinds 中选 kind，costs 是本席当夜实际费用。frame 和 remove 要从 targets 选 target。escapeEstimate.portable 是成功出逃时可带走的金额。hold 跳过。",
   rescue: "决定是否营救。返回 use=true 或 use=false。发动会公开你的身份，整局一次。",
@@ -514,7 +546,7 @@ const speechTasks = {
 };
 
 function actionOptions({ view, purpose, round }) {
-  if (purpose === "dayAction") {
+  if (purpose === "dayAction" || purpose === "dayPlan") {
     const kinds = Object.keys(dayActions).filter((kind) => view.seats.some((seat) => auditTargetAllowed(kind, seat)));
     const targets = Object.fromEntries(kinds.map((kind) => [kind, view.seats.filter((seat) => auditTargetAllowed(kind, seat))
       .map((seat) => seat.id)]));
@@ -564,7 +596,8 @@ function modelMessages(context) {
   const options = actionOptions(context);
   let task = purpose === "prelude" ? preludeResponse(options.kinds) : instructions[purpose];
   if (purpose === "speech") {
-    task = context.outreach ? speechTasks.outreach : dm ? speechTasks.negotiation : speechTasks.team;
+    task = context.invitation && context.outreach ? "公屏有在场玩家邀请纪检私聊。判断这次接洽能否收集有用线索。用 peer 回该发言人的座位，move 选 ask 或 negotiate。接洽时保护纪检身份和队友牌。确实无用可给 move=quiet。" :
+      context.outreach ? speechTasks.outreach : dm ? speechTasks.negotiation : speechTasks.team;
     if (mayDraft(context)) {
       task += "新论据改变计划时可另填 proposal。情报用 kind=intel 和 targets 座位号数组，最多 " + (view.auditRules?.intelLimit ?? intelLimit) +
         " 席。拘捕或跟踪用 kind、target 和 member。保留现有草案时省略 proposal。确实需要撤回时填 proposal=null，并在 withdrawReason 写明战术理由。text 解释判断，裁判会显示实际草案。";
@@ -572,14 +605,26 @@ function modelMessages(context) {
     if (context.tactical) {
       task += "如果明确接受了对你本人的技能建议，可额外填 registration，字段 kind 和必要的 target。它必须符合 intent.registration，实际登记由程序核验。";
     }
+    if (context.nightPlanning && !context.outreach) {
+      task += "作出自己的承诺时，把实际动作另填 nightPlan，prelude 和 night 均使用 {kind, target}，调查可带 deliver。可择一填写。本席在局势允许时会按这个选择执行。拟议中的动作或替队友做的建议只写在 text。";
+    }
+    if (!context.outreach) task += "若新线索确实改变了你的判断，可以另填 reads，最多三条 {seat, stance, reason}，stance 为 suspect、trust 或 unsure。保留推断的根据，避免当成已公开的身份。";
+    if (dm && askedAboutExpiredEvidence(context)) task += "问到离场者的证据是否能转交时可返回 report=transfer，由裁判解释移交与站队规则。";
+  }
+  if (purpose === "prelude" && context.nightPlanning?.costs) task += "你可以同时填 night，对本席同夜的常规行动提出 {kind, target}。先按前置技能计算费用，再决定是否出逃。";
+  if (purpose === "auditSkill" && view.auditSkill === "listen") task += "选择最可能实际有夜间违法动作的人来监听。已知纪检队友没有常规的栽赃、除掉或出逃操作；监听无行为结果也无法确定未知对象的身份。";
+  if (["prelude", "night"].includes(purpose) && view.escapeEstimate) {
+    task += "出逃前看自己的实带资产和已知队友计划。若不够达到胜利线且出逃后可能失去继续攒钱的人，优先考虑留场或为队友争取回合。队友余额只有队友自己掌握，讨论中报出时才可用来估算。";
   }
   const intelRule = view.intelBasis === "behavior" ? "本局情报查询昨夜是否有实际违法行为。" : "情报查昨夜末牌状态，无法验证行为或站队。";
   const factRules = round ? "round.rules 是裁判核实过的事实。草案与实际执行见 proposal 和 outcomes。skills 是可见的登记状态，spent 表示已用。可返回 ruleClaim 核对规则，填 round.rules 的 key 和布尔值。群众调查和告密者只抽开局腐败成员。队友报出的来源若属实，已知目标的开局阵营，仍需推断具体角色。" + intelRule + "栽赃本身是违法行为，若被黑客监听，发起人与目标均可有证据。考虑让原持证人跟踪可疑的高官补牌。情报优先查未知。查询可返回 report（current、skill、outcome 或 rules）。" : undefined;
   const visibleThreads = dm ? { public: threads?.public || [], [channel]: threads?.[channel] || [] } : threads;
-  const knownFacts = seatFacts(dm ? { view, memory, threads: visibleThreads } : context);
+  const knownFacts = seatFacts(context);
   const situation = {
     task, voice, roleStrategy: profile.strategy, channel, incoming: dm ? incoming?.filter((line) => line.channel === channel) : incoming,
     mustReply, self, round, factRules, notice, knownFacts,
+    invitation: context.invitation, nightPlanning: context.nightPlanning,
+    nightPlan: memory?.nightPlan?.day === view.day ? memory.nightPlan : undefined,
     ...(dm ? { canPublicPost: Boolean(context.canPublicPost), counterpart: negotiationTerms(view, channel),
       contactIntent: context.initiated ? privateMoves[plan?.move] : undefined } : {}),
     intent: context.intent ?? undefined,
@@ -598,7 +643,8 @@ function modelMessages(context) {
   const ruling = round && view.phase === "day" ? "\n当轮裁判状态。 " + describeRuleState(context) : "";
   const correction = context.correction ? "\n裁判已核对你的上一次回复。 " + context.correction +
     " 请以此为准，读回原问题并重新判断。" : "";
-  const factsGuide = "\nknownFacts 按本席可见范围整理。evidence.count 是持有总数，added 已计入。basis 为 player_report 的线索来自队友，谈判和阵营推断保留这个前提。personalNotices、latestNight 和 auditOutcomes 来自系统。latestNight 仅指上一夜的常规行动，submittedChoices 是提交记录。请据它们区分计划与实绩。";
+  const factsGuide = "\nknownFacts 列出本席持续知晓的信息。identities 中 unknown 表示尚无确定身份，自称和推断仍保留来源。evidence.count 已包含新增数量。basis 为 player_report 的线索来自队友。谈判可参考自己知晓的队内事实，发言保护未公开的收牌人和数量。personalNotices、latestNight 和 auditOutcomes 来自系统。submittedChoices 是提交记录。" +
+    (dm ? expiredEvidenceRule : "");
   const format = purpose === "prelude" ? "\n" + task : "";
   return [{ role: "system", content: governingRules(context) + factsGuide + openingReminder + ruling + correction + extra + format },
     { role: "user", content: JSON.stringify(situation) }];

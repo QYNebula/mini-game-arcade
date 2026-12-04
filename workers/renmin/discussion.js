@@ -1,10 +1,52 @@
-import { channelFor, decisionMaker, faction, live } from "./match.js";
+import { channelFor, decisionMaker, faction, inOffice, live } from "./match.js";
 
 const replyDelay = 1200;
 const channelGap = { public: 1700, audit: 1000, corrupt: 1000 };
 const conversationNotices = new Set(["rescue", "arrested", "dead", "escaped", "intel", "follow", "blockade"]);
 export const publicLead = (text) => /[?？]|证据|线索|举报|通报|身份|查到|可疑|怀疑|怎么看|想找/.test(text);
 export const dmKey = (a, b) => "dm:" + Math.min(a, b) + ":" + Math.max(a, b);
+
+function discussionVoters(match, seats, now) {
+  if (match.game.phase !== "day" || now >= match.game.until) return [];
+  return match.game.players.filter((player) => live(player) && seats[player.id - 1]?.kind === "human");
+}
+
+export function discussionProgress(match, seats, now, viewer) {
+  const voters = discussionVoters(match, seats, now);
+  if (!voters.length) return null;
+  const finished = voters.filter(({ id }) => match.finishedDiscussion?.includes(id)).length;
+  return { finished, total: voters.length, ready: match.finishedDiscussion?.includes(viewer) ?? false,
+    waiting: finished === voters.length };
+}
+
+export function setDiscussionReady(match, seats, now, seat, ready) {
+  if (match.pausedAt || typeof ready !== "boolean" || !discussionVoters(match, seats, now).some(({ id }) => id === seat)) return false;
+  const has = match.finishedDiscussion?.includes(seat) ?? false;
+  if (ready && !has) (match.finishedDiscussion ??= []).push(seat);
+  if (!ready && has) match.finishedDiscussion = match.finishedDiscussion.filter((id) => id !== seat);
+  return true;
+}
+
+function requiredDiscussionJob(job) {
+  return job.purpose === "auditSkill" || job.purpose === "dayPlan" ||
+    job.purpose === "speech" && (job.invitation || job.reply && job.priority <= 2);
+}
+
+export function accelerateDiscussion(match, seats, now) {
+  const progress = discussionProgress(match, seats, now);
+  match.closingDiscussion = Boolean(progress?.waiting && !match.pausedAt);
+  if (!match.closingDiscussion) return false;
+  const pending = match.jobs.filter(requiredDiscussionJob);
+  for (const job of pending) {
+    if (!job.expires) job.due = Math.min(job.due, now);
+  }
+  if (pending.length) return false;
+  match.game.until = now;
+  match.closingDiscussion = false;
+  const decision = match.jobs.find((job) => job.purpose === "dayAction");
+  if (decision && !decision.expires) decision.due = now;
+  return true;
+}
 
 export function queueJob(match, seat, purpose, due, fields = {}) {
   const job = { id: ++match.jobId, seat, purpose, due, expires: 0, ...fields };
@@ -70,11 +112,26 @@ export function queueOutreach(match, seats, now, prompted) {
   queueJob(match, speaker.id, "speech", now + 4300, { outreach: true, priority: 4 });
 }
 
+export function queueAuditContact(match, seats, message, now) {
+  const { actor, channel, text } = message;
+  if (channel !== "public" || !/(?:纪检|反贪).{0,18}(?:联系|私信|私聊|接洽)|(?:联系|私信|私聊|接洽).{0,18}(?:纪检|反贪)/.test(text)) return false;
+  const { game } = match;
+  if (match.auditContacts?.[actor] === game.day) return true;
+  const available = game.players.filter((player) => player.id !== actor && inOffice(game, player) &&
+    seats[player.id - 1]?.kind === "computer");
+  const member = available.find((player) => player === decisionMaker(game)) ?? available[0];
+  if (!member) return false;
+  (match.auditContacts ??= {})[actor] = game.day;
+  queueJob(match, member.id, "speech", now + replyDelay, { outreach: true, invitation: { peer: actor, messageId: message.id }, priority: 2 });
+  return true;
+}
+
 export function jobTime(match, job) {
-  if (job.purpose !== "speech" || job.expires) return job.due || job.expires;
-  const blocking = match.jobs.filter((other) => other.purpose === "speech" &&
-    (other.channel === job.channel || other.seat === job.seat));
-  return Math.max(job.due, match.chatReady?.[job.channel] || 0, ...blocking.map((other) => other.expires));
+  if (match.closingDiscussion && !job.expires && job.purpose === "speech" && !requiredDiscussionJob(job)) return Infinity;
+  if (!["speech", "dayPlan"].includes(job.purpose) || job.expires) return job.due || job.expires;
+  const blocking = match.jobs.filter((other) => ["speech", "dayPlan"].includes(other.purpose) &&
+    (other.seat === job.seat || other.channel && other.channel === job.channel));
+  return Math.max(job.due, match.closingDiscussion ? 0 : match.chatReady?.[job.channel] || 0, ...blocking.map((other) => other.expires));
 }
 
 export function jobPriority(job) {

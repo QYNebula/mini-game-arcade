@@ -1,5 +1,5 @@
 import { auditMembers, auditTargetAllowed, dayActions, factions, goal, nightActions, roles, skillActions, statusLabels, timing } from "./catalog.js?v=5";
-import { roomRulings, rulebook, rulebookVersion } from "./rulebook.js?v=5";
+import { roomRulings, rulebook, rulebookVersion } from "./rulebook.js?v=6";
 
 const endpoint = location.origin;
 const gameKey = "renmin";
@@ -526,6 +526,19 @@ function renderClock() {
   extend.disabled = !match.canExtend || !connected || Boolean(room.pausedAt);
   const extensionLabel = match.canExtend ? "＋1 分钟" : "已加时";
   if (extend.textContent !== extensionLabel) extend.textContent = extensionLabel;
+  const finished = $("finish-discussion");
+  const discussion = !unlocked && match.discussion;
+  finished.hidden = !discussion || !match.self.alive;
+  finished.disabled = !connected || Boolean(room.pausedAt);
+  const ready = discussion?.ready === true;
+  const name = ready ? "已完毕" : "完毕";
+  if (finished.textContent !== name) finished.textContent = name;
+  finished.setAttribute("aria-pressed", String(ready));
+  finished.setAttribute("aria-label", ready ? "已完毕，点击撤回" : "讨论完毕");
+  const status = discussion ? "真人 " + discussion.finished + "/" + discussion.total + " 已完毕" +
+    (discussion.waiting && !room.pausedAt ? " · 等待 AI 完成本轮讨论" : "") : "";
+  show("discussion-status", Boolean(status));
+  if ($("discussion-status").textContent !== status) say("discussion-status", status);
   if (match.detention) $("custody-progress").value = Math.max(0, timing.rescue - remaining);
   if (room.pausedAt || !connected) {
     const timeLeft = room.pauseUntil ? "，剩余 " + clockText(room.pauseUntil - Date.now() - offset) : "";
@@ -654,6 +667,7 @@ $("fill").addEventListener("click", () => dispatch({ type: "fill" }));
 $("start").addEventListener("click", () => dispatch({ type: "start" }));
 $("random-role").addEventListener("click", () => dispatch({ type: "selectRole", role: null }));
 $("extend-discussion").addEventListener("click", () => dispatch({ type: "extendDiscussion" }));
+$("finish-discussion").addEventListener("click", () => dispatch({ type: "finishDiscussion", ready: !room.match.discussion?.ready }));
 $("leave").addEventListener("click", () => {
   const dialog = $("leave-dialog");
   dialog.returnValue = "";
