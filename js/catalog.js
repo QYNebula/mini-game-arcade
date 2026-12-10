@@ -35,6 +35,14 @@ const arcadeGames = [
     directEntry: true,
   },
   {
+    id: "chess",
+    category: "board",
+    title: "国际象棋",
+    summary: "挑战三档电脑，或凭房间码与朋友对弈",
+    entry: "games/chess/index.html",
+    directEntry: true,
+  },
+  {
     id: "renmin",
     category: "board",
     title: "人民的名义",
