@@ -38,3 +38,19 @@ npm run dev -- --var ROOM_ORIGINS:http://localhost:8080,http://127.0.0.1:8080
 ```
 
 首次发布在目标 Cloudflare 账号授权后，于 `workers/rooms` 运行 `npm run deploy`。将 Worker 的公开地址填入 `games/gomoku/online-config.js`。如变更前端托管地址，同步修改 `wrangler.jsonc` 中的 `ROOM_ORIGINS`。
+
+### 国际象棋自有域名
+
+`mini-game-arcade-chess` Worker 托管棋盘页面、字体和 Stockfish 文件。建房、加入和 WebSocket 走同一域名，再通过 Worker 服务绑定交给已有的 `mini-game-arcade-rooms`。
+
+在仓库根目录运行以下命令。部署账号须能访问房间 Worker 和 `hmarcade.dpdns.org` 区域。
+
+```sh
+npm ci --prefix workers/rooms
+node workers/chess/stage.mjs
+workers/rooms/node_modules/.bin/wrangler deploy --config workers/chess/wrangler.jsonc
+```
+
+也可以用 Cloudflare Workers Builds 导入本仓库，Worker 名称使用 `mini-game-arcade-chess`，根目录使用 `workers/chess`。构建命令填 `node stage.mjs && npm ci --prefix ../rooms`，部署命令填 `../rooms/node_modules/.bin/wrangler deploy`。
+
+部署后打开 `https://chess.hmarcade.dpdns.org/`。确认棋盘可加载并用两个独立浏览器会话完成建房、加入和走棋，再把大厅入口切到新域名。
