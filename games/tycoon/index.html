@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#103d37" />
+    <title>进步大亨 · 汉东环游记</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="../../js/save-store.js"></script>
+    <script type="module" src="app.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap top">
+        <div class="brand"><span id="seal"></span>进步大亨</div>
+        <div class="sub">汉东环游记</div>
+        <nav>
+          <button id="sound">音效</button><button id="rules">玩法</button><button id="home">大厅</button>
+        </nav>
+      </div>
+    </header>
+    <main class="wrap">
+      <section class="atlas">
+        <div class="line">
+          <h2 id="map-title">汉东省全图</h2>
+          <span id="round">6 城 · 72 格</span><button id="zoom">放大</button>
+        </div>
+        <div id="view">
+          <div id="board">
+            <div class="scenery">
+              <img src="region.png" alt="汉东省城市与交通图" draggable="false" />
+              <div id="labels"></div>
+            </div>
+            <div id="track"></div>
+            <div id="cars"></div>
+            <div id="airspace"></div>
+          </div>
+        </div>
+        <div id="legend"></div>
+      </section>
+      <aside id="desk"></aside>
+      <section id="feed" hidden>
+        <div class="line">
+          <h2>本局动态</h2>
+          <button id="history">最近记录</button>
+        </div>
+        <div id="latest" aria-live="polite"></div>
+      </section>
+    </main>
+    <dialog id="modal">
+      <div class="line">
+        <h2 id="heading"></h2>
+        <button id="close" aria-label="关闭">×</button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
+  </body>
+</html>
