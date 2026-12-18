@@ -14,7 +14,34 @@ const results = {
 };
 const panels = ["modes", "solo-setup", "online-setup", "room-panel", "play-panel"];
 const byId = (id) => document.getElementById(id);
-const computer = createComputer();
+const monitor = new URLSearchParams(location.search).get("monitor") === "1";
+const computer = createComputer(monitor ? engineMonitor() : undefined);
+
+function engineMonitor() {
+  const id = crypto.randomUUID();
+  const log = [];
+  const status = document.createElement("small");
+  byId("match-message").after(status);
+  return (entry) => {
+    if (!solo || log.length >= 60) return;
+    log.push(entry);
+    const body = JSON.stringify(log);
+    try { localStorage.setItem("chess:last-monitor", JSON.stringify({ id, log })); } catch {}
+    const label = "Stockfish · " + entry.event + " · " + entry.ms + " ms · " + id;
+    status.textContent = label;
+    fetch("/engine-log/" + id, { method: "POST", body, keepalive: true, credentials: "omit" })
+      .then(response => response.status === 204).catch(() => false).then(ok => {
+        if (entry === log.at(-1)) status.textContent = label + (ok ? " · 已上传" : " · 上传失败");
+      });
+  };
+}
+
+if (new URLSearchParams(location.search).get("monitor") === "last") {
+  const report = document.createElement("textarea");
+  report.readOnly = true;
+  report.value = localStorage.getItem("chess:last-monitor") || "暂无记录";
+  document.body.prepend(report);
+}
 const board = createBoard(byId("board"), chooseMove);
 
 let panel = "modes";
