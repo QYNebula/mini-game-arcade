@@ -1,6 +1,6 @@
 import { agreeDraw, claimDraw, computerAcceptsDraw, drawClaims, fresh, levels, opposite, play, promotions, restore, resign, sides, turn } from "./rules.js";
 import { createComputer } from "./computer.js?v=engine1";
-import { createBoard, pieceNames, sideNames } from "./board.js";
+import { createBoard, pieceNames, sideNames } from "./board.js?v=sync1";
 
 const rooms = globalThis.arcadeRooms;
 const endpoint = globalThis.arcadeRoomEndpoint;
@@ -320,13 +320,18 @@ function chooseMove(moves) {
   }
 }
 
-function submitMove({ from, to, promotion }) {
+function submitMove({ from, to, promotion, after }) {
   if (!canMove()) return;
   const move = { from, to, ...(promotion && { promotion }) };
   if (solo) {
     const next = play(state, move);
     if (next) setSolo(next);
-  } else if (send({ type: "move", ...move }, true)) renderGame();
+  } else if (send({ type: "move", ...move }, true)) {
+    // chess.js provides the legal position after this move, including castling and promotion.
+    // Keep the official result, history and turn untouched until the server responds.
+    const preview = { fen: after, moves: [{ uci: from + to + (promotion || "") }] };
+    renderGame("", "", preview);
+  }
 }
 
 function computerTurn() {
@@ -408,18 +413,22 @@ function renderRoom(error = "") {
 
 function renderMoves() {
   if (renderedMoves === state.moves) return;
+  const record = byId("move-record");
+  const append = renderedMoves && state.moves.length >= renderedMoves.length &&
+    renderedMoves.every((move, i) => move.san === state.moves[i].san);
+  const start = append ? renderedMoves.length : 0;
   renderedMoves = state.moves;
-  const rows = [];
-  for (let index = 0; index < state.moves.length; index += 2) {
+  if (!append) record.replaceChildren();
+  if (start % 2 && state.moves[start]) record.lastElementChild.lastElementChild.textContent = state.moves[start].san;
+  for (let index = start + start % 2; index < state.moves.length; index += 2) {
     const row = element("tr");
     const count = element("th", "", String(index / 2 + 1));
     count.scope = "row";
     row.append(count, element("td", "", state.moves[index].san), element("td", "", state.moves[index + 1]?.san));
-    rows.push(row);
+    record.append(row);
   }
-  byId("move-record").replaceChildren(...rows);
-  byId("record-table").hidden = !rows.length;
-  byId("record-empty").hidden = Boolean(rows.length);
+  byId("record-table").hidden = !state.moves.length;
+  byId("record-empty").hidden = Boolean(state.moves.length);
   const list = byId("record-scroll");
   list.scrollTop = list.scrollHeight;
 }
@@ -434,13 +443,13 @@ function renderClock() {
   byId("pause-remaining").textContent = label;
 }
 
-function renderGame(error = "", localNotice = "") {
+function renderGame(error = "", localNotice = "", preview = null) {
   const side = mySide();
   const toMove = turn(state);
   const done = Boolean(state.result);
   const playing = !done && Boolean(solo || connected && room.phase === "playing");
   const options = canMove();
-  const checking = board.render(state, side || "w", options);
+  const checking = board.render(preview || state, side || "w", options);
   byId("mode-name").textContent = solo ? "单人对弈" : "房间 " + room.code;
   let status = sideNames[toMove] + "走棋";
   if (checking) status += " · 将军";
@@ -448,7 +457,7 @@ function renderGame(error = "", localNotice = "") {
   if (!solo && !connected) status = "连接中断，正在重连…";
   else if (room?.pauseUntil) status = "等待对手重连";
   if (done) status = resultText(state.result);
-  byId("match-status").textContent = status;
+  byId("match-status").textContent = preview ? "正在同步走棋…" : status;
   renderClock();
   byId("players").replaceChildren(...sides.map((color, index) => {
     const seat = room?.seats[index];

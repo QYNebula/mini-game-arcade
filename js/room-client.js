@@ -37,6 +37,7 @@ globalThis.arcadeRooms = (() => {
     let stopped = false;
     let attempts = 0;
     let lastMessage = 0;
+    let snapshotsOnly = game !== "chess" && game !== "gomoku";
 
     function close() {
       stopped = true;
@@ -47,7 +48,11 @@ globalThis.arcadeRooms = (() => {
 
     function start() {
       if (stopped) return;
-      const connection = new WebSocket(url, [protocol, session.token]);
+      let previous;
+      let resync = false;
+      const protocols = [protocol, session.token];
+      if (!snapshotsOnly) protocols.push("move-delta-v1");
+      const connection = new WebSocket(url, protocols);
       socket = connection;
       connection.addEventListener("open", () => {
         if (stopped || socket !== connection) return;
@@ -61,11 +66,25 @@ globalThis.arcadeRooms = (() => {
       });
       connection.addEventListener("message", (event) => {
         if (stopped || socket !== connection) return;
+        if (resync) return;
         lastMessage = Date.now();
         if (event.data === "pong") return;
         let data;
         try { data = JSON.parse(event.data); } catch { return; }
         if (data.type === "closed") close();
+        const match = data.room?.match;
+        if (match && !Array.isArray(match.moves) && Object.hasOwn(match, "ply") && !snapshotsOnly) {
+          if (!previous || previous.id !== match.id || previous.revision + 1 !== match.revision ||
+              previous.moves.length + 1 !== match.ply || match.last == null) {
+            // Never apply a move to the wrong position. Reconnect for a complete board.
+            resync = true;
+            snapshotsOnly = true;
+            connection.close();
+            return;
+          }
+          match.moves = [...previous.moves, match.last];
+        }
+        if (data.room) previous = match;
         receive(data);
       });
       connection.addEventListener("close", async (event) => {

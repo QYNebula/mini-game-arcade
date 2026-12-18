@@ -77,7 +77,8 @@ export function createBoard(container, choose) {
       button.setAttribute("aria-label", square + (piece ? " · " + sideNames[piece.color] + pieceNames[piece.type] : " · 空格") +
         (targets.length ? " · 可走" : ""));
       symbol.classList.toggle("white", piece?.color === "w");
-      symbol.textContent = piece ? glyphs[piece.type] : "";
+      const glyph = piece ? glyphs[piece.type] : "";
+      if (symbol.textContent !== glyph) symbol.textContent = glyph;
     }
   }
 

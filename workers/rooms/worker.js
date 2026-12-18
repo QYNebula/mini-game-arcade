@@ -188,7 +188,7 @@ export class GameRoom extends DurableObject {
     };
   }
 
-  commit(room) {
+  commit(room, moved = false) {
     const now = Date.now();
     const game = games[room.game];
     if (room.phase === "playing" && game.computer && !this.paused(room) &&
@@ -203,8 +203,17 @@ export class GameRoom extends DurableObject {
     const alarm = deadlines.length ? this.ctx.storage.setAlarm(Math.min(...deadlines)) : this.ctx.storage.deleteAlarm();
     this.ctx.waitUntil(alarm);
     for (const socket of this.ctx.getWebSockets()) {
-      const personId = socket.deserializeAttachment()?.id;
-      if (room.people.some((person) => person.id === personId)) send(socket, { type: "state", room: this.view(room, personId) });
+      const peer = socket.deserializeAttachment();
+      if (!room.people.some((person) => person.id === peer?.id)) continue;
+      const view = this.view(room, peer.id);
+      // Only an accepted move appends exactly one entry. All other broadcasts are snapshots.
+      if (moved && peer.delta) {
+        const moves = view.match.moves;
+        view.match.ply = moves.length;
+        view.match.last = moves.at(-1);
+        delete view.match.moves;
+      }
+      send(socket, { type: "state", room: view });
     }
   }
 
@@ -278,12 +287,12 @@ export class GameRoom extends DurableObject {
       return json({ code: room.code, token: person.token });
     }
     if (path === "/socket" && request.headers.get("Upgrade")?.toLowerCase() === "websocket") {
-      const [version, token] = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((part) => part.trim());
+      const [version, token, feature] = (request.headers.get("Sec-WebSocket-Protocol") || "").split(",").map((part) => part.trim());
       const person = room.people.find((entry) => entry.token === token);
       if (version !== protocol || !person) return failure("座位已失效，请重新加入。", 403);
       const [client, server] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(server, [person.id]);
-      server.serializeAttachment({ id: person.id });
+      server.serializeAttachment({ id: person.id, delta: feature === "move-delta-v1" });
       person.until = 0;
       this.commit(room);
       return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": protocol } });
@@ -422,7 +431,7 @@ export class GameRoom extends DurableObject {
     if (action.type === "leave") return this.leave(room, person);
     const error = this.update(room, person, action);
     if (error) send(socket, { type: "error", message: error, room: this.view(room, person.id) });
-    else this.commit(room);
+    else this.commit(room, action.type === "move" || action.type === "computerMove");
   }
 
   webSocketClose(socket, code) {

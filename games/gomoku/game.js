@@ -229,7 +229,12 @@
       drawRoom(data.type === "error" ? data.message : "");
       return;
     }
-    if (!same || !match) match = R.restore(room.match.moves);
+    if (!same || !match) {
+      const moves = room.match.moves;
+      const append = match && match.moves.length + 1 === moves.length &&
+        match.moves.every((pos, i) => pos === moves[i]);
+      match = append ? R.play(match, moves.at(-1)) : R.restore(moves);
+    }
     show("play-panel");
     drawMatch(data.type === "error" ? data.message : "");
   }
@@ -299,6 +304,7 @@
     }
     if (send({ type: "move", position: selected, match: room.match.id, revision: room.match.revision })) {
       movePending = true;
+      paintBoard();
       drawStatus();
     }
   }
@@ -323,15 +329,16 @@
     if (!match) return;
     const moving = canMove();
     const winning = match.result?.line || [];
-    const last = match.moves.at(-1);
+    const last = movePending ? selected : match.moves.at(-1);
     for (const [position, point] of points.entries()) {
-      const value = match.board[position];
+      const value = movePending && position === selected ? match.turn : match.board[position];
       const preview = position === selected && !value && !match.result;
       point.classList.toggle("last", position === last);
       point.classList.toggle("winning", winning.includes(position));
       point.tabIndex = position === focusPoint ? 0 : -1;
-      if (value) point.dataset.piece = value;
-      else delete point.dataset.piece;
+      if (value) {
+        if (point.dataset.piece !== String(value)) point.dataset.piece = value;
+      } else if (point.hasAttribute("data-piece")) delete point.dataset.piece;
       if (preview) point.dataset.ghost = match.turn;
       else delete point.dataset.ghost;
       point.setAttribute("aria-label", boardPoint(position) + "，" + (value ? nameOf(value) : preview ? "预落点" : "空位"));
