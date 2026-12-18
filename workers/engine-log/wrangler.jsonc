@@ -1,0 +1,30 @@
+{
+  "$schema": "../rooms/node_modules/wrangler/config-schema.json",
+  "name": "arcade-engine-log",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-23",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "engine-log.hmarcade.dpdns.org",
+      "custom_domain": true
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "ENGINE_LOG",
+        "class_name": "EngineLog"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "engine-log-v1",
+      "new_sqlite_classes": [
+        "EngineLog"
+      ]
+    }
+  ]
+}
