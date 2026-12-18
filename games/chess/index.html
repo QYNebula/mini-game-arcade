@@ -6,11 +6,11 @@
   <meta name="theme-color" content="#f5f2e8">
   <meta name="description" content="下国际象棋。挑战三档电脑或用房间码和朋友对弈。">
   <title>国际象棋 · 指尖游戏厅</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=engine1">
   <script src="../../js/save-store.js" defer></script>
   <script src="../gomoku/online-config.js?v=3" defer></script>
   <script src="../../js/room-client.js" defer></script>
-  <script src="game.js" type="module"></script>
+  <script src="game.js?v=engine1" type="module"></script>
 </head>
 <body>
   <header class="shell masthead">
@@ -37,6 +37,13 @@
         </div>
       </div>
       <img class="landing-art" src="../../assets/chess.webp" width="768" height="768" alt="" fetchpriority="high">
+    </section>
+    <section id="engine-panel" class="panel" aria-labelledby="engine-title" hidden>
+      <h1 id="engine-title" tabindex="-1">准备单人对弈</h1>
+      <progress id="engine-progress" max="100" value="0" aria-label="引擎加载进度"></progress>
+      <p id="engine-status" role="status"></p>
+      <p>首次加载约 7 MB，之后优先使用本地缓存。</p>
+      <button id="engine-retry" type="button" class="primary" hidden>重新加载</button>
     </section>
     <section id="solo-setup" class="panel" aria-labelledby="solo-title" hidden>
       <h1 id="solo-title" tabindex="-1">单人对弈</h1>

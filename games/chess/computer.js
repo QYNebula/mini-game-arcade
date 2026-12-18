@@ -30,7 +30,8 @@ export function createComputer() {
   function fail() {
     if (!pending) return close();
     const { state, level } = pending;
-    finish(backupMove(state, level), true);
+    if (pending.strict) finish(null);
+    else finish(backupMove(state, level), true);
     close();
   }
 
@@ -57,20 +58,32 @@ export function createComputer() {
     }
   }
 
-  function choose(state, level) {
+  function listen() {
+    worker.addEventListener("message", receive);
+    worker.addEventListener("error", (event) => {
+      if (event.currentTarget !== worker) return;
+      event.preventDefault();
+      fail();
+    });
+  }
+
+  function attach(engine) {
+    close();
+    worker = engine;
+    listen();
+    ready = true;
+  }
+
+  function choose(state, level, strict = false) {
+    if (strict && !ready) return Promise.resolve(null);
     if (pending) close();
     return new Promise((resolve) => {
-      pending = { state, level, resolve, timer: setTimeout(fail, ready ? 6_000 : 30_000) };
+      pending = { state, level, strict, resolve, timer: setTimeout(fail, ready ? 6_000 : 30_000) };
       try {
         if (ready) search();
         else {
           worker = new Worker(workerUrl);
-          worker.addEventListener("message", receive);
-          worker.addEventListener("error", (event) => {
-            if (event.currentTarget !== worker) return;
-            event.preventDefault();
-            fail();
-          });
+          listen();
           worker.postMessage("uci");
         }
       } catch {
@@ -79,5 +92,5 @@ export function createComputer() {
     });
   }
 
-  return { choose, close };
+  return { choose, close, attach, get ready() { return ready; } };
 }

@@ -285,3 +285,6 @@ input:not([type="radio"]), select {
   .seats { gap: 7px; }
   .seat, .player { padding: 9px; }
 }
+
+#engine-progress { width: 100%; margin-top: 18px; height: 16px; accent-color: #36644f; }
+#engine-status { font-weight: 600; }

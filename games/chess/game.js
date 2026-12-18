@@ -1,5 +1,5 @@
 import { agreeDraw, claimDraw, computerAcceptsDraw, drawClaims, fresh, levels, opposite, play, promotions, restore, resign, sides, turn } from "./rules.js";
-import { createComputer } from "./computer.js";
+import { createComputer } from "./computer.js?v=engine1";
 import { createBoard, pieceNames, sideNames } from "./board.js";
 
 const rooms = globalThis.arcadeRooms;
@@ -12,7 +12,7 @@ const results = {
   fivefold: "五次重复局面", fifty: "五十回合规则", seventyFive: "七十五回合规则",
   agreement: "同意和棋", resignation: "一方认输", resignationMaterial: "对手无足够棋子将死",
 };
-const panels = ["modes", "solo-setup", "online-setup", "room-panel", "play-panel"];
+const panels = ["modes", "engine-panel", "solo-setup", "online-setup", "room-panel", "play-panel"];
 const byId = (id) => document.getElementById(id);
 const computer = createComputer();
 const board = createBoard(byId("board"), chooseMove);
@@ -111,7 +111,13 @@ function setSolo(next) {
   scheduleComputer();
 }
 
+let loading;
+let loaderAttempts = 0;
+let loadEngine;
 function stop() {
+  loading?.abort();
+  loading = null;
+  byId("engine-retry").onclick = null;
   connection?.close();
   connection = null;
   connected = connecting = sending = false;
@@ -123,14 +129,62 @@ function stop() {
 }
 
 function startSolo(side, level, game = fresh()) {
-  stop();
+  if (!computer.ready || thinking) {
+    computer.close();
+    thinking = false;
+    prepareSolo(() => startSolo(side, level, game));
+    return;
+  }
+  computerKey = null;
+  closeChoices();
   solo = { side, level };
   route("mode", "resume");
   show("play-panel");
   setSolo(game);
 }
 
+async function prepareSolo(next, interrupted = false) {
+  loading?.abort();
+  const controller = loading = new AbortController();
+  const retry = byId("engine-retry");
+  const bar = byId("engine-progress");
+  const status = byId("engine-status");
+  show("engine-panel");
+  retry.hidden = true;
+  retry.onclick = () => prepareSolo(next);
+  bar.value = 0;
+  status.textContent = "正在检查引擎缓存…";
+  try {
+    if (interrupted) throw new Error("引擎已中断，重新加载后将继续本局。");
+    if (!loadEngine) {
+      // Failed module imports can be cached for the lifetime of this page.
+      const module = await import("./engine-loader.js?v=" + ++loaderAttempts);
+      loadEngine = module.loadEngine;
+    }
+    if (controller.signal.aborted) return;
+    const engine = await loadEngine(controller.signal, (value, text) => {
+      if (controller.signal.aborted) return;
+      bar.value = value;
+      status.textContent = text + " · " + value + "%";
+    });
+    if (controller.signal.aborted) return engine.terminate();
+    computer.attach(engine);
+  } catch (error) {
+    if (controller.signal.aborted) return;
+    status.textContent = error.message.startsWith("引擎") || error.message.startsWith("Stockfish")
+      ? error.message : "无法启动引擎，请检查网络或更新浏览器后重试。";
+    retry.hidden = false;
+    retry.focus();
+    return;
+  }
+  loading = null;
+  retry.onclick = null;
+  bar.value = 100;
+  next();
+}
+
 function showSolo() {
+  if (!computer.ready) return prepareSolo(showSolo);
   const existing = readSave();
   byId("resume-solo").hidden = !existing;
   show("solo-setup");
@@ -292,8 +346,16 @@ function scheduleComputer() {
   thinking = Boolean(task);
   if (!task) return;
   const snapshot = state;
-  computer.choose(snapshot, task.level).then((choice) => {
-    if (!choice || computerKey !== task.key) return;
+  computer.choose(snapshot, task.level, Boolean(solo)).then((choice) => {
+    if (computerKey !== task.key) return;
+    if (!choice) {
+      if (solo) {
+        thinking = false;
+        computerKey = null;
+        prepareSolo(() => { show("play-panel"); scheduleComputer(); }, true);
+      }
+      return;
+    }
     thinking = false;
     engineFallback = choice.fallback;
     if (solo) {
