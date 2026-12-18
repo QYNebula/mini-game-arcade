@@ -369,7 +369,8 @@ function renderClock() {
     const seconds = Math.max(0, Math.ceil((pauseUntil - clockOffset - Date.now()) / 1000));
     label = " · " + Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
   }
-  byId("pause-remaining").textContent = label;
+  const remaining = byId("pause-remaining");
+  if (remaining.textContent !== label) remaining.textContent = label;
 }
 
 function renderGame(error = "", localNotice = "") {
@@ -380,9 +381,8 @@ function renderGame(error = "", localNotice = "") {
   const options = canMove();
   const checking = board.render(state, side || "w", options);
   byId("mode-name").textContent = solo ? "单人对弈" : "房间 " + room.code;
-  let status = sideNames[toMove] + "走棋";
+  let status = solo && toMove !== side ? "电脑思考中" : sideNames[toMove] + "走棋";
   if (checking) status += " · 将军";
-  if (solo && toMove !== side) status = "电脑思考中" + (checking ? " · 将军" : "");
   if (!solo && !connected) status = "连接中断，正在重连…";
   else if (room?.pauseUntil) status = "等待对手重连";
   if (done) status = resultText(state.result);

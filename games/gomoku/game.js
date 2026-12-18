@@ -114,7 +114,6 @@
     disconnect();
     solo = { human, level };
     room = null;
-    match = game;
     focusPoint = center;
     show("play-panel");
     playSolo(game);
@@ -142,7 +141,6 @@
     if (!solo) return;
     const index = lastHumanMove();
     if (index < 0) return;
-    stopComputer();
     focusPoint = match.moves[index];
     playSolo(R.restore(match.moves.slice(0, index)));
   }

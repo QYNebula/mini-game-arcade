@@ -67,17 +67,18 @@ export function createBoard(container, choose) {
     const checking = position.inCheck();
     for (const { button, square, symbol } of fields) {
       const piece = position.get(square);
-      const targets = legal.filter(({ to }) => to === square);
+      const target = legal.find(({ to }) => to === square);
       button.classList.toggle("last", lastMove?.from === square || lastMove?.to === square);
-      button.classList.toggle("target", targets.length > 0);
-      button.classList.toggle("capture", targets.some(({ captured }) => Boolean(captured)));
+      button.classList.toggle("target", Boolean(target));
+      button.classList.toggle("capture", Boolean(target?.captured));
       button.classList.toggle("selected", square === selected);
       button.classList.toggle("checked", checking && piece?.type === "k" && piece.color === position.turn());
       button.setAttribute("aria-selected", String(square === selected));
       button.setAttribute("aria-label", square + (piece ? " · " + sideNames[piece.color] + pieceNames[piece.type] : " · 空格") +
-        (targets.length ? " · 可走" : ""));
+        (target ? " · 可走" : ""));
       symbol.classList.toggle("white", piece?.color === "w");
-      symbol.textContent = piece ? glyphs[piece.type] : "";
+      const glyph = piece ? glyphs[piece.type] : "";
+      if (symbol.textContent !== glyph) symbol.textContent = glyph;
     }
   }
 

@@ -10,7 +10,6 @@
   --base: #f5eee7;
   --line: #e7d9ce;
   --wash: #f7ece3;
-  --accent: #935c2d;
   --serif: "Noto Serif CJK SC", "Songti SC", SimSun, Georgia, serif;
   color: var(--ink);
   background: var(--base);

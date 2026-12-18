@@ -3,7 +3,11 @@
   const version = 2;
   const query = new URLSearchParams(window.location.search);
   const byId = (name) => document.getElementById(name);
-  const text = (name, value) => { byId(name).textContent = value; };
+  function text(name, value) {
+    const node = byId(name);
+    if (node.textContent !== value) node.textContent = value;
+  }
+
   const canvas = byId("metro-map");
   const shell = byId("game-shell");
   const cityDialog = byId("city-dialog");
@@ -82,6 +86,7 @@
     speed = state.rate || state.speed || 1;
     shell.hidden = false;
     text("city-name", state.name);
+    text("finance-rule", "固定票价 ¥" + METRO_FARE + " / 趟。运行费按每列车的实际编组和行驶里程计入。");
     document.title = state.name + " · 城市地铁";
     map.attach(sim, state.camera);
     if (cityDialog.open) cityDialog.close();
@@ -294,12 +299,11 @@
     }
     text("station-waiting", fmt(station.waiting) + " 人");
     text("station-demand", fmt((sim.rates.get(station.id) || 0) * 60) + " 人/时");
-    const age = station.queue.reduce((sum, group) => sum + (state.time - group.queued) * group.n, 0);
-    text("station-age", station.waiting ? (age / station.waiting).toFixed(1) + " 分" : "—");
-
+    let age = 0;
     const directions = new Map();
     const destinations = new Map();
     for (const group of station.queue) {
+      age += (state.time - group.queued) * group.n;
       if (group.plan) {
         const direction = describeDirection(station, group);
         if (direction) directions.set(direction, (directions.get(direction) || 0) + group.n);
@@ -309,6 +313,7 @@
         if (name) destinations.set(name, (destinations.get(name) || 0) + group.n);
       }
     }
+    text("station-age", station.waiting ? (age / station.waiting).toFixed(1) + " 分" : "—");
     const primaryDirection = [...directions.entries()].sort((a, b) => b[1] - a[1])[0];
     const primaryDestination = [...destinations.entries()].sort((a, b) => b[1] - a[1])[0];
     text("station-direction", primaryDirection
@@ -468,7 +473,6 @@
       text(id, (value < 0 ? "−" : "") + "¥" + fmt(Math.abs(value)));
       byId(id).classList.toggle("negative", value < 0);
     }
-    text("finance-rule", "固定票价 ¥" + METRO_FARE + " / 趟。运行费按每列车的实际编组和行驶里程计入。");
   }
 
   function update() {
@@ -523,7 +527,10 @@
       update();
       lastUpdate = now;
     }
-    if (now > eventUntil) byId("event-message").hidden = true;
+    if (eventUntil && now > eventUntil) {
+      byId("event-message").hidden = true;
+      eventUntil = 0;
+    }
     map.draw({ line: lineId, station: stationId, draft, proposal: !byId("districts-pane").hidden }, state.time + accumulator);
     requestAnimationFrame(frame);
   }

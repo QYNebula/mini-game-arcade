@@ -5,11 +5,13 @@ const endpoint = location.origin;
 const gameKey = "renmin";
 const storageKey = "renmin-playtest-session";
 const $ = (id) => document.getElementById(id);
-const say = (id, text) => { $(id).textContent = text; };
+const say = (id, text) => {
+  const node = $(id);
+  if (node.textContent !== text) node.textContent = text;
+};
 const show = (id, visible) => { $(id).hidden = !visible; };
 const dmKey = (a, b) => "dm:" + Math.min(a, b) + ":" + Math.max(a, b);
 
-let session;
 let room;
 let socket;
 let connected = false;
@@ -62,7 +64,6 @@ function reset(message) {
   socket?.close();
   socket = null;
   room = null;
-  session = null;
   connected = false;
   store(null);
   if ($("custody-dialog").open) $("custody-dialog").close();
@@ -127,7 +128,6 @@ function receive(data) {
 
 function connect(data) {
   socket?.close();
-  session = data;
   store(data);
   say("welcome-status", "正在连接房间 " + data.code + "…");
   socket = globalThis.arcadeRooms.connect(endpoint, gameKey, data, receive);
@@ -538,7 +538,7 @@ function renderClock() {
   const status = discussion ? "真人 " + discussion.finished + "/" + discussion.total + " 已完毕" +
     (discussion.waiting && !room.pausedAt ? " · 等待 AI 完成本轮讨论" : "") : "";
   show("discussion-status", Boolean(status));
-  if ($("discussion-status").textContent !== status) say("discussion-status", status);
+  say("discussion-status", status);
   if (match.detention) $("custody-progress").value = Math.max(0, timing.rescue - remaining);
   if (room.pausedAt || !connected) {
     const timeLeft = room.pauseUntil ? "，剩余 " + clockText(room.pauseUntil - Date.now() - offset) : "";
