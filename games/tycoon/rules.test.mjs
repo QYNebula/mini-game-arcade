@@ -1,6 +1,6 @@
 import test from "node:test";
 import { strict as assert } from "node:assert";
-import { create, step, map, choices, quote } from "./rules.mjs";
+import { create, step, map, choices, quote, rent, toll, operation, protection } from "./rules.mjs";
 import { decide } from "./bot.mjs";
 
 function fixture(count = 3) {
@@ -111,25 +111,172 @@ test("过期按价值低到高卖，认输和资不抵债立即结算", () => {
   assert.equal(u.players[1].cash, 1840);
   assert.equal(step(u, null), false);
 });
-test("过路费不随权力变化，收购时另行付费耗权", () => {
+test("白产固定收费，灰产按保障等级和权力差结算", () => {
+  const s = fixture(),
+    [guest, owner] = s.players;
+  const a = (s.lots[13] = { owner: 1, level: 4, grey: false });
+  const all = () => [1, 2, 3, 4].map((level) => rent(13, { ...a, level }));
+  assert.deepEqual(all(), [250, 550, 875, 1250]);
+  guest.power = 100;
+  assert.equal(toll(s, 13, guest).sum, 1250);
+  a.grey = true;
+  assert.deepEqual(all(), [325, 675, 1050, 1500]);
+  for (const [power, level] of [
+    [0, 0],
+    [9, 0],
+    [10, 1],
+    [24, 1],
+    [25, 2],
+    [39, 2],
+    [40, 3],
+    [59, 3],
+    [60, 4],
+    [100, 4],
+    [8, 0],
+    [65, 4],
+  ]) {
+    owner.power = power;
+    assert.equal(operation(s, 13).level, level);
+    assert.equal(a.level, 4);
+  }
+  owner.power = 60;
+  for (const [power, sum] of [
+    [40, 1800],
+    [41, 1500],
+    [60, 1500],
+    [79, 1500],
+    [80, 750],
+    [99, 750],
+    [100, 0],
+  ]) {
+    guest.power = power;
+    assert.equal(toll(s, 13, guest).sum, sum);
+  }
+  owner.power = 10;
+  guest.power = 30;
+  assert.equal(toll(s, 13, guest).sum, 163);
+});
+test("免租不消耗待遇，可以收购停业灰产，收购按原等级且不耗权力", () => {
+  for (const [ownerPower, power, freeze] of [
+    [0, 25, 0],
+    [45, 85, 0],
+    [60, 0, 1],
+  ]) {
+    const s = fixture(),
+      [guest, owner] = s.players;
+    guest.shield = true;
+    guest.power = power;
+    guest.cash = 5000;
+    owner.power = ownerPower;
+    s.freeze = freeze;
+    const a = (s.lots[1] = { owner: 1, level: 4, grey: true });
+    const cost = quote(1, a, power - ownerPower).cost;
+    land(s, 1);
+    assert.equal(s.fx.kind, "rent");
+    assert.equal(s.queue[0].op, "acquire");
+    next(s);
+    assert.equal(choices(s)[0].cost, cost);
+    next(s, "take");
+    assert.equal(guest.shield, true);
+    assert.equal(guest.power, power);
+    assert.equal(guest.cash, 5000 - cost);
+    assert.equal(owner.cash, 1500 + cost);
+    assert.equal(a.owner, 0);
+    assert.equal(a.level, 4);
+    s.tick++;
+    assert.equal(operation(s, 1).level, protection(power));
+  }
+  assert.equal(quote(1, { level: 1, grey: false }, -20).pct, 0);
+});
+test("灰产建设权力只作门槛，免费升级也要满足", () => {
+  const s = fixture(),
+    p = s.players[0];
+  for (const [i, n] of [10, 25, 40, 60].entries()) {
+    land(s, 1);
+    p.power = n - 1;
+    const key = i ? "up" : "grey";
+    assert.equal(step(s, key), false);
+    p.power = n;
+    next(s, key);
+    assert.equal(p.power, n);
+    assert.equal(s.lots[1].level, i + 1);
+    if (!i) {
+      s.decks.good = [1];
+      land(s, 2);
+      assert.equal(s.lots[1].level, 1);
+    }
+  }
+});
+test("地块可逐级变卖，拒绝卖别人产业，超时只卖够清偿的等级", () => {
+  const s = pending(300);
+  s.lots[13].level = 4;
+  s.lots[3] = { owner: 1, level: 4, grey: false };
+  assert.equal(step(s, "cut:3", 50000), false);
+  assert.equal(step(s, "cut:1", 50000), false);
+  next(s, "cut:13", 55000);
+  assert.equal(s.players[0].cash, 250);
+  assert.equal(s.prompt.until, 60000);
+  assert.equal(s.lots[13].level, 3);
+  next(s, null, 60000);
+  assert.equal(s.lots[1], undefined);
+  assert.equal(s.lots[13].level, 3);
+  assert.equal(s.players[0].cash, 40);
+  const t = pending(350);
+  t.lots[13].level = 4;
+  next(t, "auto");
+  assert.equal(t.lots[13].level, 2);
+  assert.equal(t.players[0].cash, 240);
+});
+test("巡视停业一轮不影响整治资格，整治只扣保障不足的灰产", () => {
   const s = fixture();
   s.players[0].power = 25;
-  s.lots[1] = { owner: 1, level: 1, grey: true };
-  land(s, 1);
-  next(s);
-  next(s);
+  s.lots = {
+    1: { owner: 0, grey: true, level: 2 },
+    3: { owner: 0, grey: true, level: 3 },
+    5: { owner: 1, grey: true, level: 1 },
+    7: { owner: 2, grey: false, level: 2 },
+  };
+  s.decks.fate = [7];
+  land(s, 8);
+  assert.equal(operation(s, 1).base, 0);
+  s.decks.fate = [10];
+  land(s, 8);
   assert.deepEqual(
-    s.players.map((p) => p.cash),
-    [1245, 1755, 1500],
+    Object.values(s.lots).map((a) => a.level),
+    [2, 2, 2],
   );
-  next(s, "take");
-  assert.deepEqual(
-    s.players.map((p) => p.cash),
-    [1137, 1863, 1500],
-  );
-  assert.equal(s.players[0].power, 15);
-  assert.equal(s.lots[1].owner, 0);
-  assert.equal(quote(1, { level: 1, grey: false }, -20).pct, 0);
+  assert.equal(s.lots[5], undefined);
+  s.tick += 3;
+  assert.equal(operation(s, 1).base, 405);
+});
+test("卡牌展示实际对象、权力职务变化、未触发原因和支付对象", () => {
+  const s = fixture(),
+    [a, b, c] = s.players;
+  s.decks.fate = [12];
+  land(s, 8);
+  assert.match(s.fx.result, /未达 80/);
+  a.power = 85;
+  s.decks.fate = [12];
+  land(s, 8);
+  assert.match(s.fx.result, /85.*省长.*55.*副厅长/);
+  s.lots[1] = { owner: 1, grey: true, level: 1 };
+  s.lots[3] = { owner: 2, grey: false, level: 2 };
+  s.decks.fate = [11];
+  land(s, 8);
+  assert.ok(s.fx.result.includes(b.name + "应付 80 万 给" + a.name));
+  next(s);
+  assert.equal(b.cash, 1420);
+  assert.equal(a.cash, 1580);
+  s.decks.good = [9];
+  land(s, 2);
+  assert.equal(c.power, 15);
+  s.decks.good = [8];
+  land(s, 2);
+  assert.match(s.fx.result, /没有白产/);
+  s.lots[3].owner = 0;
+  s.decks.good = [8];
+  land(s, 2);
+  assert.equal(a.cash, 1610);
 });
 test("不能透支权力买灰产，拒绝非法操作时保持原状态", () => {
   const s = fixture();

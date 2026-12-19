@@ -1344,3 +1344,81 @@ dialog .line {
     padding: 1px;
   }
 }
+
+/* Keep business status and liquidation controls above both building renderers. */
+.lot-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  padding: 1px 3px;
+  border-radius: 5px;
+  background: #883b25;
+  color: #fff8de;
+  line-height: 1.3;
+  font-weight: 800;
+  box-shadow: 0 1px 3px #39241055;
+  white-space: nowrap;
+}
+.lot-label.sale {
+  background: #ffe879;
+  color: #372009;
+  box-shadow:
+    0 0 0 2px #673e18,
+    0 0 8px 4px #fff1a3;
+}
+.selling .tile:not(.sellable) {
+  filter: brightness(0.65) saturate(0.5);
+}
+.selling .sellable {
+  outline: 0.45cqw solid #ffed8c;
+  box-shadow: 0 0 1cqw #ffbc3c;
+}
+.sale-panel {
+  display: grid;
+  gap: 9px;
+  padding: 14px 0 4px;
+}
+.sale-panel .option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+#sale-clock {
+  color: #8c421f;
+}
+#airspace .event {
+  width: min(390px, 92%);
+  max-height: 96%;
+  overflow: auto;
+  pointer-events: auto;
+  font-size: clamp(14px, 1.4vw, 17px);
+}
+#airspace .event strong {
+  font-size: clamp(18px, 2vw, 23px);
+  margin: 4px 0;
+}
+.action-strip {
+  position: absolute;
+  bottom: 6%;
+  left: 50%;
+  transform: translateX(-50%);
+  border-radius: 14px;
+  text-align: center;
+  width: max-content;
+  max-width: 94%;
+  padding: 7px 14px;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--paper);
+  background: #143e36f2;
+}
+.selling .tile.sellable {
+  z-index: 2;
+}
+/* Lots alternate with non-lots. Extend taps into the unused margin in full-map view. */
+.selling.tiny .tile.sellable::after {
+  content: "";
+  position: absolute;
+  inset: -45%;
+}

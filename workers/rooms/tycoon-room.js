@@ -1,5 +1,6 @@
 // Long-running games have their own clock and reconnect policy. Board-game
 // resignations and the five-minute disconnect grace period do not apply here.
+import { duration } from "../../games/tycoon/timing.mjs";
 import { create, step } from "../../games/tycoon/rules.mjs";
 import { decide } from "../../games/tycoon/bot.mjs";
 
@@ -50,12 +51,18 @@ export function view(room, id, online, effects = []) {
 function advance(room, key, now, effects) {
   const m = room.match,
     s = m.state;
+  const selling = s.prompt.op === "debt",
+    startRevision = s.revision;
   do {
     if (!step(s, key, now)) return false;
     if (s.fx) effects.push(s.fx);
     key = null;
   } while (s.winner === null && !s.prompt);
   if (s.winner !== null) room.phase = "finished";
+  const playback = effects.reduce((total, fx) => total + duration(fx), 0);
+  m.playedUntil = now + playback;
+  // A partial sale keeps the original deadline. A second debt in a card chain gets its own clock.
+  if (s.prompt?.op === "debt" && !(selling && s.revision === startRevision + 1)) s.prompt.until += playback;
   m.aiAt = 0;
   return true;
 }
@@ -134,7 +141,7 @@ export function deadline(room, online, now) {
   if (q.op === "debt") times.push(q.until);
   if (paused(room, online)) m.aiAt = 0;
   else if (computer(room.seats[q.who])) {
-    m.aiAt ||= now + 1400;
+    m.aiAt ||= Math.max(now + 1400, (m.playedUntil ?? 0) + 750);
     times.push(m.aiAt);
   } else m.aiAt = 0;
   if (room.vacantSince == null) times.push(now + checkpoint);

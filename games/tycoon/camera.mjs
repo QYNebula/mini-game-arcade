@@ -1,3 +1,5 @@
+import { timing } from "./timing.mjs?v=4";
+import { operation } from "./rules.mjs?v=4";
 import { initModels, modelIndex } from "./buildings.mjs?v=2";
 import { colors, special } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
@@ -31,6 +33,8 @@ let size = 1,
   sy = 1,
   items = [],
   pins = [],
+  labels = [],
+  savedView = null,
   active = 0,
   flight = null;
 function project([x, y]) {
@@ -42,6 +46,12 @@ function position(el, x, y) {
 }
 function setPins() {
   const d = clamp(size * 0.54, 13, 39);
+  for (const { id, el, sale, text } of labels) {
+    const [x, y] = project(center(id));
+    position(el, x, y + (sale ? 0 : size * sy * 0.26));
+    el.style.fontSize = clamp(size * 0.27, 10, 14) + "px";
+    el.textContent = size < 33 ? (sale ? "卖" : text.startsWith("降") ? text[2] + "级" : "停") : text;
+  }
   for (const p of pins) {
     const [x, y] = p.point;
     const [u, v] = project([x, y]);
@@ -163,6 +173,7 @@ export function prepare() {
   new ResizeObserver(() => draw(worldAt())).observe(view);
 }
 export function startCamera() {
+  if (savedView) return;
   if (base < 26) {
     follow = true;
     zoom = clamp(42 / base, 1.6, 5);
@@ -177,7 +188,18 @@ export function resetCamera() {
   follow = false;
   draw();
 }
-export function sync(s, preview) {
+export function sync(s, preview, seller) {
+  // Fit every sale candidate on screen once, then let the player zoom or drag.
+  if (seller != null && !savedView) {
+    savedView = { zoom, panX, panY, follow, angle, tilt };
+    zoom = 1;
+    follow = false;
+    angle = 0;
+    tilt = 0.35;
+  } else if (seller == null && savedView) {
+    if (s) ({ zoom, panX, panY, follow, angle, tilt } = savedView);
+    savedView = null;
+  }
   const lots = s ? s.lots : preview;
   items = Object.entries(lots).map(([id, a]) => {
     const [x, y] = center(+id);
@@ -186,6 +208,17 @@ export function sync(s, preview) {
   active = s ? (s.prompt?.who ?? s.order[s.turn]) : 0;
   const players = s ? s.players.filter((p) => !p.out) : [];
   $("pins").replaceChildren();
+  labels = [];
+  if (s)
+    for (const { id } of items) {
+      const sale = s.lots[id].owner === seller;
+      const text = sale ? "可卖" : operation(s, id).status;
+      if (!text || (seller != null && !sale)) continue;
+      const el = document.createElement("span");
+      el.className = sale ? "lot-label sale" : "lot-label";
+      $("pins").append(el);
+      labels.push({ id, el, sale, text });
+    }
   pins = players.map((p) => {
     const group = players.filter((b) => b.pos === p.pos);
     const el = document.createElement("div");
@@ -214,7 +247,7 @@ export async function motion(fx, time, tick) {
   if (fx.kind === "build") {
     const item = items.find((o) => o.id === fx.id);
     const tile = $("tile" + fx.id);
-    await tween(time(480), (t) => {
+    await tween(time(timing.build), (t) => {
       const k = 0.14 + 0.86 * t + 0.24 * Math.sin(Math.PI * t);
       if (item) item.lift = k;
       tile.style.scale = k;
@@ -241,7 +274,7 @@ export async function motion(fx, time, tick) {
     const a = token.point,
       b = fx.kind === "walk" ? center((fx.from + i + 1) % 72) : to;
     if (fx.kind === "walk") tick(i);
-    await tween(time(fx.kind === "walk" ? 110 : 1050), (t) => {
+    await tween(time(fx.kind === "walk" ? timing.walk : timing.travel), (t) => {
       const mix = (a, b) => a.map((v, k) => v + (b[k] - v) * t);
       token.point = mix(a, b);
       if (other) other.point = mix(to, from);

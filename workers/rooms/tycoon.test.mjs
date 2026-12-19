@@ -94,3 +94,60 @@ test("debt deadline works offline and never waits for a client timeout", () => {
   assert.equal(s.players[1].cash, 1600);
   assert.equal(deadline(room, online, 60000), null);
 });
+test("room schedules complete playback before a new debt timer and preserves it after a partial sale", () => {
+  const { room, send, online } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state;
+  s.players[0].cash = 0;
+  s.lots = { 1: { owner: 0, grey: false, level: 3 }, 3: { owner: 1, grey: false, level: 4 } };
+  s.prompt = { op: "buy", who: 0, id: 5 };
+  s.queue = [{ op: "land", who: 0, id: 3 }];
+  s.players[0].pos = 3;
+  const effects = [];
+  const play = (who, key, now) =>
+    update(
+      room,
+      String(who),
+      { type: "play", key, match: room.match.id, revision: s.revision },
+      online,
+      now,
+      effects,
+    );
+  assert.equal(play(0, "skip", 1000), null);
+  assert.equal(effects[0].kind, "rent");
+  assert.equal(s.prompt.until, 63500);
+  effects.length = 0;
+  assert.ok(play(1, "cut:1", 4000));
+  assert.ok(play(0, "cut:3", 4000));
+  assert.equal(play(0, "cut:1", 4000), null);
+  assert.equal(s.prompt.until, 63500);
+  assert.equal(s.lots[1].level, 2);
+  assert.equal(deadline(room, online, 4100), 63500);
+});
+test("bot waits until dice, movement and card result finish", () => {
+  const { room, send, online } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state;
+  s.prompt = { op: "buy", id: 1, who: 0 };
+  s.order = [0, 1];
+  s.players[0].pos = 0;
+  s.queue = [{ op: "walk", who: 0, steps: 2 }];
+  s.decks.good = [5];
+  room.seats[1] = { kind: "computer" };
+  const effects = [];
+  assert.equal(
+    update(
+      room,
+      "0",
+      { type: "play", key: "skip", match: room.match.id, revision: s.revision },
+      online,
+      1000,
+      effects,
+    ),
+    null,
+  );
+  assert.equal(effects[0].kind, "walk");
+  assert.equal(effects[1].card, "年度表彰");
+  assert.match(effects[1].result, /15/);
+  assert.equal(deadline(room, online, 1000), 1000 + 600 + 5000 + 3000 + 750);
+});

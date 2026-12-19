@@ -1,5 +1,6 @@
-import { network, tabs, lobby, roomMenu } from "./online.mjs";
-import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=2";
+import { network, tabs, lobby, roomMenu } from "./online.mjs?v=4";
+import { timing } from "./timing.mjs?v=4";
+import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=4";
 import { modelIndex } from "./buildings.mjs?v=2";
 import {
   map,
@@ -12,13 +13,16 @@ import {
   owned,
   value,
   rent,
+  operation,
+  toll,
+  protection,
   rank,
   worth,
   cards,
   profiles,
   assetCost,
-} from "./rules.mjs?v=2";
-import { decide } from "./bot.mjs?v=2";
+} from "./rules.mjs?v=4";
+import { decide } from "./bot.mjs?v=4";
 import { icon, seal, marker, terminal, special, colors, districts, house, die } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 const key = "tycoon";
@@ -227,10 +231,21 @@ function buildMap() {
     $("track").append(cell);
   }
 }
+function seller() {
+  const q = state?.prompt;
+  if (q?.op !== "debt" || paused || busy || !state.players[q.who].human) return null;
+  if (room && (lost || sending || room.seat !== q.who || room.seats[q.who].delegated)) return null;
+  return q.who;
+}
 function board() {
+  const selling = seller();
+  $("board").classList.toggle("selling", selling != null);
   for (const t of map) {
     const a = (state?.lots ?? preview)[t.id],
       cell = $("tile" + t.id);
+    const offer = !!a && a.owner === selling;
+    cell.classList.toggle("sellable", offer);
+    cell.setAttribute("aria-label", cell.title + (offer ? "，可变卖" : ""));
     const version = a ? [a.owner, a.grey, a.level].join("-") : "none";
     if (cell.dataset.version !== version) {
       cell.dataset.version = version;
@@ -254,7 +269,38 @@ function board() {
       '<i class="origin" style="--c:' + colors[i] + '">' + icon("flag") + "</i>",
     );
   });
-  sync(state, preview);
+  sync(state, preview, selling);
+}
+function rentLabel(id) {
+  const { base, status } = operation(state, id);
+  return (status ? status + " · " : "") + base + " 万";
+}
+function saleDetails(t) {
+  const id = seller();
+  if (id == null || state.lots[t.id]?.owner !== id) return "";
+  const gap = state.prompt.sum - state.players[id].cash;
+  const buttons = choices(state)
+    .filter((c) => c.key.endsWith(":" + t.id))
+    .map((c) => {
+      const a = state.lots[t.id],
+        unit = assetCost(t.id, a.grey) / 2;
+      const remaining = gap - (c.key.startsWith("cut:") ? unit : unit * a.level);
+      return btn(
+        c.label +
+          "<small>" +
+          (remaining > 0 ? "仍差 " + remaining + " 万" : "付清后余 " + -remaining + " 万") +
+          "</small>",
+        'data-rev="' + state.revision + '" data-key="' + c.key + '"',
+        "option",
+      );
+    });
+  return (
+    '<section class="sale-panel"><b>还差 ' +
+    gap +
+    ' 万 · <span id="sale-clock"></span></b>' +
+    buttons.join("") +
+    "</section>"
+  );
 }
 function inspect(t) {
   const a = state?.lots[t.id];
@@ -294,12 +340,22 @@ function inspect(t) {
         : a
           ? pair("所有人", badge(state.players[a.owner])) +
             pair("产业", (a.grey ? "灰产" : "白产") + " · " + a.level + " 级") +
-            pair("过路费", rent(t.id, a) + " 万") +
-            pair("变卖价值", value(t.id, a) / 2 + " 万")
+            pair("基础过路费", rentLabel(t.id)) +
+            (a.grey
+              ? state.players
+                  .filter((p) => !p.out && p.id !== a.owner)
+                  .map((p) => {
+                    const { sum } = toll(state, t.id, p);
+                    return pair(p.name + "到访", p.shield && sum ? "免租一次" : sum + " 万");
+                  })
+                  .join("")
+              : "") +
+            pair("整块变卖价值", value(t.id, a) / 2 + " 万") +
+            saleDetails(t)
           : [false, true]
               .map(
                 (g) =>
-                  pair(g ? "灰产" : "白产", assetCost(t.id, g) + " 万" + (g ? " ＋ 5 权力" : "")) +
+                  pair(g ? "灰产" : "白产", assetCost(t.id, g) + " 万" + (g ? " · 需 10 权力" : "")) +
                   pair(
                     "各级过路费",
                     [1, 2, 3, 4].map((level) => rent(t.id, { grey: g, level })).join(" / ") + " 万",
@@ -308,6 +364,7 @@ function inspect(t) {
               .join("")) +
       (guests.length ? "<h3>停留玩家</h3>" + guests.map(badge).join("　") : ""),
   );
+  if ($("sale-clock")) countdown();
 }
 function playerInfo(p) {
   dialog(
@@ -323,11 +380,7 @@ function playerInfo(p) {
         .map((t) =>
           pair(
             t.name,
-            (state.lots[t.id].grey ? "灰" : "白") +
-              state.lots[t.id].level +
-              " 级 · 租 " +
-              rent(t.id, state.lots[t.id]) +
-              " 万",
+            (state.lots[t.id].grey ? "灰" : "白") + state.lots[t.id].level + " 级 · 租 " + rentLabel(t.id),
           ),
         )
         .join("") || "暂无产业"),
@@ -344,7 +397,7 @@ function actionText(q, p) {
     case "buy":
       return [
         t.city + " · " + t.name + "（无主）",
-        "一级租金　白产 " +
+        "一级基础租金　白产 " +
           rent(t.id, { grey: false, level: 1 }) +
           " 万 / 灰产 " +
           rent(t.id, { grey: true, level: 1 }) +
@@ -353,7 +406,7 @@ function actionText(q, p) {
     case "upgrade":
       return [
         t.name + " · " + (a.grey ? "灰产" : "白产") + a.level + " 级",
-        "升级后租金 " + rent(t.id, { ...a, level: a.level + 1 }) + " 万",
+        "升级后基础租金 " + rent(t.id, { ...a, level: a.level + 1 }) + " 万",
       ];
     case "acquire":
       return [
@@ -363,7 +416,9 @@ function actionText(q, p) {
           " · 权力 " +
           state.players[a.owner].power +
           "<br>" +
-          state.log.at(-1).text,
+          (a.grey && protection(p.power) < a.level
+            ? "收购后" + (protection(p.power) ? "仅按 " + protection(p.power) + " 级收租" : "暂时停业")
+            : state.log.at(-1).text),
       ];
     case "bail":
       return ["服刑剩余 " + p.jail + " 回合", "保释后可立即掷骰。服刑期间仍收取租金。"];
@@ -380,12 +435,13 @@ function actionText(q, p) {
 }
 let room = null,
   lost = false,
-  queued = null,
+  queued = [],
   sending = false,
   clockDiff = 0;
 const controls = network({
   prepare() {
-    room = queued = null;
+    room = null;
+    queued.length = 0;
     lost = sending = saveFailed = false;
     modal.close();
     $("toast").textContent = "";
@@ -394,6 +450,7 @@ const controls = network({
   local: setup,
   render: receive,
   offline() {
+    queued.length = 0;
     lost = true;
     sending = false;
     if (!busy) renderRoom();
@@ -427,9 +484,10 @@ function renderRoom() {
   if (modal.open && $("heading").textContent === "房间 " + room.code) roomDialog();
   $("toast").textContent = lost ? "连接中断，正在重连…" : "";
 }
-async function receive(next, error) {
+async function receive(next, error, arrived = Date.now()) {
   if (busy) {
-    queued = { next, error };
+    if (document.hidden) queued.length = 0;
+    queued.push({ next, error, arrived });
     return;
   }
   const before = room;
@@ -444,14 +502,17 @@ async function receive(next, error) {
     !document.hidden;
   room = next;
   sending = lost = false;
-  clockDiff = room.clock - Date.now();
+  clockDiff = room.clock - arrived;
   if (next.match) {
     if (fresh) {
       modal.close();
       reset();
       document.body.classList.add("playing");
       $("feed").hidden = false;
-    } else if (next.match.state.revision !== oldRevision && $("content").querySelector("[data-concede]"))
+    } else if (
+      (next.match.state.revision !== oldRevision || next.paused) &&
+      $("content").querySelector("[data-concede],.sale-panel")
+    )
       modal.close();
     state = next.match.state;
   }
@@ -464,7 +525,7 @@ async function receive(next, error) {
     try {
       for (const fx of next.match.effects) {
         if (token !== generation) return;
-        if (queued || document.hidden) break;
+        if (document.hidden) break;
         await animate(fx);
       }
     } catch {
@@ -481,10 +542,9 @@ async function receive(next, error) {
       if ($("toast").textContent === error) $("toast").textContent = "";
     }, 3500);
   }
-  if (queued) {
-    const q = queued;
-    queued = null;
-    receive(q.next, q.error);
+  if (queued.length) {
+    const q = queued.shift();
+    receive(q.next, q.error, q.arrived);
   }
 }
 function draw() {
@@ -564,16 +624,19 @@ function draw() {
     const [title, desc] = actionText(q, p);
     action =
       "<h2>" + title + '</h2><p class="note">' + (q.op !== "roll" ? badge(p) + " · " : "") + desc + "</p>";
-    if (q.op === "debt" && p.human) action += '<p class="caption">选择要变卖的产业，每次卖一处。</p>';
+    if (seller() != null) action += '<p class="caption">点地图上的「卖」，选择降一级或整块卖出。</p>';
     if (q.op === "roll")
       action += '<div class="dice">' + (s.dice.length ? s.dice : [5, 3]).map(die).join("") + "</div>";
     if (p.human && (!room || room.seat === p.id)) {
       action += choices(s)
+        .filter((c) => q.op !== "debt" || c.key === "auto" || c.key === "quit")
         .map((c) =>
           btn(
             (c.key === "roll" ? icon("die") : "") +
               c.label +
-              (c.cost ? "<small>" + c.cost + " 万" + (c.pts ? " ＋ " + c.pts + " 权" : "") + "</small>" : ""),
+              (c.cost
+                ? "<small>" + c.cost + " 万" + (c.pts ? " · 需 " + c.pts + " 权力" : "") + "</small>"
+                : ""),
             'data-key="' + c.key + '" data-rev="' + s.revision + '" ' + (c.disabled ? "disabled" : ""),
             c.key === "roll"
               ? "primary"
@@ -627,21 +690,28 @@ async function animate(fx) {
   const time = (n) => Math.max(50, n / speed);
   const layer = $("airspace"),
     token = generation;
+  async function show(label, title, detail, ms) {
+    const panel = document.createElement("div");
+    panel.className = "event";
+    const eyebrow = document.createElement("small"),
+      head = document.createElement("strong");
+    eyebrow.textContent = label;
+    head.textContent = title;
+    panel.append(eyebrow, head, detail);
+    layer.replaceChildren(panel);
+    await wait(time(ms));
+    panel.remove();
+  }
   if (fx.card) {
-    layer.innerHTML =
-      '<div class="event"><small>' +
-      kinds[fx.type] +
-      "卡 · " +
-      state.players[fx.who].name +
-      "</small><strong>" +
-      fx.card +
-      "</strong>" +
-      fx.detail +
-      "</div>";
     beep(880, 0.18);
-    await wait(time(2400));
+    await show(kinds[fx.type] + "卡 · " + state.players[fx.who].name, fx.card, fx.detail, timing.card);
     if (token !== generation) return;
-    layer.replaceChildren();
+    await show(fx.card, "判定结果", fx.result, timing.result);
+    if (token !== generation) return;
+  }
+  if (["notice", "bankrupt", "rent"].includes(fx.kind)) {
+    await show(fx.kind === "rent" ? "过路费" : "本轮动态", fx.title, fx.detail, timing[fx.kind]);
+    return;
   }
   if (fx.kind === "roll") {
     const dice = document.querySelector(".action .dice");
@@ -649,10 +719,10 @@ async function animate(fx) {
       for (let j = 0; j < 5; j++) {
         dice.innerHTML = [(j % 6) + 1, ((j * 3 + 1) % 6) + 1].map(die).join("");
         beep(240 + j * 45, 0.05);
-        await wait(time(68));
+        await wait(time(timing.roll * 0.08));
       }
       dice.innerHTML = state.dice.map(die).join("");
-      await wait(time(390));
+      await wait(time(timing.roll * 0.6));
     }
   }
   if (fx.kind === "build") {
@@ -660,7 +730,27 @@ async function animate(fx) {
     beep(720, 0.19);
   }
   if (["swap", "rail", "air"].includes(fx.kind)) beep(640, 0.35);
-  await motion(fx, time, (i) => beep(390 + i * 28, 0.045));
+  const caption =
+    fx.kind === "build"
+      ? fx.detail
+      : !fx.card && (fx.kind === "air" || fx.kind === "rail")
+        ? state.players[fx.who].name +
+          "乘" +
+          (fx.kind === "rail" ? "高铁 · 30 万" : "飞机 · 80 万") +
+          "前往" +
+          map[fx.to].name
+        : "";
+  const strip = document.createElement("div");
+  if (caption) {
+    strip.className = "action-strip";
+    strip.textContent = caption;
+    layer.append(strip);
+  }
+  try {
+    await motion(fx, time, (i) => beep(390 + i * 28, 0.045));
+  } finally {
+    strip.remove();
+  }
 }
 async function act(k) {
   if (busy || paused || !state) return;
@@ -695,8 +785,9 @@ async function act(k) {
 function countdown() {
   const q = state?.prompt;
   if (q?.op !== "debt" || busy || paused || !state.players[q.who].human) return;
-  const n = Math.max(0, Math.ceil((q.until - Date.now() - (room ? clockDiff : 0)) / 1000));
+  const n = Math.min(60, Math.max(0, Math.ceil((q.until - Date.now() - (room ? clockDiff : 0)) / 1000)));
   if ($("seconds")) $("seconds").textContent = n + " 秒";
+  if ($("sale-clock")) $("sale-clock").textContent = n + " 秒后自动变卖";
   if (!n && !room) {
     if (modal.open) modal.close();
     act("auto");
@@ -748,7 +839,10 @@ document.addEventListener("click", (e) => {
         "系统会先清偿债务，剩余资产全部回收。" +
           btn("确定认输", 'data-concede="' + state.revision + '"', "soft danger"),
       );
-    else act(d.key);
+    else {
+      if (b.closest(".sale-panel")) modal.close();
+      act(d.key);
+    }
   }
   if ("concede" in d && Number(d.concede) === state?.revision) {
     modal.close();
@@ -788,19 +882,21 @@ $("rules").onclick = () =>
     "玩法手册",
     `
 <h3>最后一人获胜</h3>每人从 1,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
-<h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>格子数字是白产单价。灰产每级只需六成价格，另耗 5 权力。每次落在自己的产业可升一级，最高四级。以白产单价为基准，白产各级租金为 55%、160%、320%、640%，灰产为 85%、240%、480%、960%。建筑地基与屋顶旗帜代表业主，收入格彩旗代表个人起点。权力不影响租金，服刑期间照收。
-<h3>先付租，再收购</h3>收购款交给原业主，保留性质、等级。价格按当前性质的标准单价 × 等级 × 下表比例计算。每格最多一次交易，玩家不可私下转让。
+<h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>格子数字是白产单价。灰产每级只需六成价格。每次落在自己的产业可升一级，最高四级。以白产单价为基准，白产各级租金为 50%、110%、175%、250%，灰产基础租金为 65%、135%、210%、300%。建筑地基与屋顶旗帜代表业主，收入格彩旗代表个人起点。服刑期间照收租金。
+<h3>权力与灰产</h3>购买、升级、收购均不消耗权力。灰产从一级到四级分别需要 10、25、40、60 点权力才能建设和正常经营。权力下降时按能保障的最高等级收租，低于 10 点停业。建筑等级保留，权力恢复后自动恢复经营。专项整治造成的降级永久生效。
+<h3>过路费</h3>白产固定收费。灰产按经营等级计算，来客权力低于业主至少 20 点，支付 120%；高出 20 至 39 点，支付一半；高出至少 40 点免租；其余照付。四舍五入到万。停业或本就免租时保留免租待遇。免租仍可收购。
+<h3>先付租，再收购</h3>收购款交给原业主，保留性质、等级。收购灰产不设权力门槛，经营等级按新业主权力计算。价格按当前性质的标准单价 × 等级 × 下表比例计算。每格最多一次交易，玩家不可私下转让。
 ` +
-      pair("买方权力差", "白产 / 灰产 / 耗权") +
-      pair("≤ −20", "禁止 / 200% / 0") +
-      pair("−19 至 −1", "200% / 150% / 0") +
-      pair("相等", "180% / 120% / 0") +
-      pair("+1 至 +19", "150% / 100% / 5") +
-      pair("≥ +20", "130% / 60% / 10") +
+      pair("买方权力差", "白产 / 灰产") +
+      pair("≤ −20", "禁止 / 200%") +
+      pair("−19 至 −1", "200% / 150%") +
+      pair("相等", "180% / 120%") +
+      pair("+1 至 +19", "150% / 100%") +
+      pair("≥ +20", "130% / 60%") +
       `
 <h3>移动与收入</h3>步行或高铁经过自己的旗帜可选 300 万或 30 权力，正好落在自己起点只领起点奖。其他人的旗帜按普通收入格处理。收入格二选一，10 万对应 1 权力，最高 100。职务仅作展示。高铁 30 万前往下一站，跨起点领奖。飞机 80 万直达其他机场，不领起点奖。两者抵达后不再触发交通。高速免费再掷一枚骰子。直接传送不领奖。
 <h3>监狱与交换</h3>入狱暂停两回合，可付 100 万保释并行动。交换时同时移动，立即解除旧刑期，先结算抽卡者再结算对方，入狱重新计两回合。每回合最多结算 16 次落点。
-<h3>债务清算</h3>现金不足有 60 秒选择变卖，按当前产业标准总价的一半回收。倒计时包含离线和暂停时间，超时从最便宜的开始卖。仍不足或主动认输即出局。认输也优先偿还，剩余产业清空。仅剩一人立刻结束。
+<h3>债务清算</h3>现金不足时，60 秒内点击地图上标有「卖」的产业，选择降一级或整块卖出。每级按当前性质标准单价的一半回收。可连续变卖，倒计时不重置，包含离线和暂停时间。自动变卖或超时按整块回收价由低到高处理，卖够即停，尽量保留剩余等级。仍不足或主动认输即出局。认输也优先偿还，剩余产业清空。仅剩一人立刻结束。
 <h3>抽卡即生效</h3>每类卡抽完再洗牌。并列随机，要求权力高低却全员相等时失效。
 ` +
       Object.entries(cards)
