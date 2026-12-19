@@ -1,4 +1,4 @@
-import { map, choices, owned, value, rent } from "./rules.mjs";
+import { nextTile, crossesHome, map, choices, owned, value, rent } from "./rules.mjs?v=2";
 export function decide(s) {
   const { who, op, id } = s.prompt,
     p = s.players[who],
@@ -33,10 +33,14 @@ export function decide(s) {
             b = s.lots[i];
           return n + ((6 - Math.abs(7 - d)) * (b && b.owner !== who ? rent(i, b) : 0)) / 36;
         }, 0);
-      if (op === "rail")
-        return has("train") && p.cash > 130 && (p.pos === 66 || risk(p.pos) > risk(p.pos + 12) + 30)
+      if (op === "rail") {
+        const dest = nextTile(p, "rail").id;
+        return has("train") &&
+          p.cash > 130 &&
+          (crossesHome(p, p.pos, (dest - p.pos + 72) % 72) || risk(p.pos) > risk(dest) + 30)
           ? "train"
           : "skip";
+      }
       const best = options
         .sort((a, b) => risk(Number(a.key.slice(4))) - risk(Number(b.key.slice(4))))
         .find((x) => x.key !== "skip");

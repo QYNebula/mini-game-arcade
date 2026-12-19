@@ -2,49 +2,102 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="theme-color" content="#103d37" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23103d37%27/%3E%3Cpath fill=%27%23ffd583%27 d=%27M4 13L16 5L28 13H4M7 15H10V23H7ZM14 15H18V23H14ZM22 15H25V23H22ZM4 25H28V27H4Z%27/%3E%3C/svg%3E" />
     <title>进步大亨 · 汉东环游记</title>
-    <link rel="stylesheet" href="style.css" />
-    <script src="../../js/save-store.js"></script>
-    <script type="module" src="app.mjs"></script>
+    <style>
+      #launch {
+        position: fixed;
+        inset: 0;
+        z-index: 1000;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        color: #fff8de;
+        background:
+          linear-gradient(#092e2bdd, #103a32ed),
+          url(region.png) center/cover,
+          #103d37;
+        font: 16px system-ui;
+      }
+      #launch strong {
+        display: block;
+        font: 900 44px serif;
+        letter-spacing: 8px;
+        margin: 16px;
+      }
+      #launch progress {
+        display: block;
+        width: min(70vw, 340px);
+        height: 14px;
+        accent-color: #ffc45d;
+        margin: 26px auto 10px;
+      }
+      #launch button {
+        color: #ffdc83;
+        padding: 15px;
+      }
+      #launch [hidden] {
+        display: none;
+      }
+    </style>
+    <link rel="preload" href="style.css?v=2" as="style" />
   </head>
   <body>
-    <header>
+    <section id="launch">
+      <div>
+        汉 东 环 游 记<strong>进步大亨</strong><progress max="100" value="0"></progress
+        ><span id="status" role="status">正在准备地图…</span><br /><button hidden onclick="location.reload()">
+          重新加载
+        </button>
+      </div>
+    </section>
+    <header inert>
       <div class="wrap top">
         <div class="brand"><span id="seal"></span>进步大亨</div>
         <div class="sub">汉东环游记</div>
         <nav>
-          <button id="sound">音效</button><button id="rules">玩法</button><button id="home">大厅</button>
+          <button id="sound">音效</button><button id="rules">玩法</button><button id="fullscreen">全屏</button
+          ><button id="home">大厅</button>
         </nav>
       </div>
     </header>
-    <main class="wrap">
+    <main class="wrap" inert>
       <section class="atlas">
-        <div class="line">
-          <h2 id="map-title">汉东省全图</h2>
-          <span id="round">6 城 · 72 格</span><button id="zoom">放大</button>
+        <div class="line tools">
+          <h2 id="map-title"></h2>
+          <span id="round"></span>
+          <div class="switch"><button id="mode2">2.5D</button><button id="mode3">3D</button></div>
+          <div id="orbit" hidden>
+            <button title="向左旋转">↶</button><button title="向右旋转">↷</button
+            ><button title="俯视">俯</button><button title="平视">仰</button>
+          </div>
+          <div class="scale">
+            <button id="smaller" aria-label="缩小">−</button><span id="amount">100%</span
+            ><button id="larger" aria-label="放大">＋</button>
+          </div>
+          <button id="overview">全图</button><button id="locate">定位</button
+          ><button id="follow">跟随</button>
         </div>
         <div id="view">
           <div id="board">
             <div class="scenery">
-              <img src="region.png" alt="汉东省城市与交通图" draggable="false" />
+              <img id="region" src="region.png" alt="汉东省城市与交通图" draggable="false" />
               <div id="labels"></div>
             </div>
             <div id="track"></div>
-            <div id="cars"></div>
-            <div id="airspace"></div>
           </div>
+          <canvas id="models" hidden></canvas>
+          <div id="pins"></div>
+          <div id="airspace"></div>
         </div>
         <div id="legend"></div>
       </section>
       <aside id="desk"></aside>
       <section id="feed" hidden>
-        <div class="line">
-          <h2>本局动态</h2>
-          <button id="history">最近记录</button>
-        </div>
         <div id="latest" aria-live="polite"></div>
+        <button id="history">对局记录</button>
       </section>
     </main>
     <dialog id="modal">
@@ -55,5 +108,67 @@
       <div id="content"></div>
     </dialog>
     <div id="toast" role="status"></div>
+    <script>
+      const launch = document.getElementById("launch");
+      function progress(n, label) {
+        launch.querySelector("progress").value = n;
+        document.getElementById("status").textContent = label + " · " + n + "%";
+      }
+      async function boot() {
+        const stylesheet = new Promise((resolve, reject) => {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = "style.css?v=2";
+          link.onload = resolve;
+          link.onerror = reject;
+          document.head.append(link);
+        });
+        const loadScript = new Promise((resolve, reject) => {
+          const s = document.createElement("script");
+          s.src = "../../js/save-store.js";
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.append(s);
+        });
+        const atlas = new Image();
+        atlas.hidden = true;
+        atlas.src = "estates.png";
+        document.body.append(atlas);
+        let n = 0;
+        const tasks = [
+          loadScript,
+          import("./app.mjs?v=2"),
+          stylesheet,
+          atlas.decode(),
+          document.getElementById("region").decode(),
+        ];
+        const [, app] = await Promise.all(
+          tasks.map(async (job) => {
+            const result = await job;
+            progress(++n * 16, "准备地图与建筑");
+            return result;
+          }),
+        );
+
+        progress(85, "正在预热 3D 视图");
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        app.init();
+        progress(100, "准备就绪");
+        launch.remove();
+        document.querySelector("main").inert = false;
+        document.querySelector("header").inert = false;
+      }
+      const slow = setTimeout(() => {
+        document.getElementById("status").textContent = "加载较慢，可继续等待或重试";
+        launch.querySelector("button").hidden = false;
+      }, 30000);
+      boot()
+        .finally(() => clearTimeout(slow))
+        .catch((err) => {
+          console.error(err);
+          document.getElementById("status").textContent = "资源加载失败，请检查网络";
+          launch.querySelector("button").hidden = false;
+        });
+    </script>
   </body>
 </html>

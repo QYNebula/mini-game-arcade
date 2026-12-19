@@ -6,7 +6,6 @@ const paths = {
   sound: "M11 4L6 9H2V15H6L11 20ZM15 9Q18 12 15 15M18 5Q25 12 18 19",
   mute: "M11 4L6 9H2V15H6L11 20ZM16 9L22 15M22 9L16 15",
   out: "M11 5H4V20H11M8 12H22M17 7L22 12L17 17",
-  zoom: "M10 3A7 7 0 1 0 10 17A7 7 0 1 0 10 3M15 15L22 22M7 10H13M10 7V13",
   flag: "M5 22V3Q9 1 13 4T21 4V15Q17 17 13 14T5 14",
   arrow: "M3 12H21M14 5L21 12L14 19",
   back: "M21 12H3M10 5L3 12L10 19",
@@ -21,13 +20,7 @@ const svg = (body) => '<svg viewBox="0 0 48 42" aria-hidden="true">' + body + "<
 export const seal = svg(
   '<path fill="#f9ce78" d="M2 14L24 2L46 14V17H2ZM4 33H44V36H4ZM1 37H47V40H1ZM7 19H13V31H7ZM17 19H22V31H17ZM26 19H31V31H26ZM35 19H41V31H35Z"/><circle cx="24" cy="11" r="3" fill="#16453c"/>',
 );
-export function car(i) {
-  return svg(
-    '<ellipse cx="24" cy="34" rx="22" ry="5" fill="#132e3280"/><g stroke="#18363a" stroke-width="2" stroke-linejoin="round"><path d="M3 31V20Q4 17 10 16L15 9Q19 6 32 8L39 17Q45 18 46 24V31Z" fill="' +
-      colors[i] +
-      '"/><path d="M14 17L18 10H23V17ZM26 10H31L36 17H26Z" fill="#c8f2ec"/><path d="M3 28H46V31H3Z" fill="#ffedc5"/><circle cx="12" cy="31" r="6" fill="#25383d"/><circle cx="37" cy="31" r="6" fill="#25383d"/></g><path d="M5 20H36" stroke="#fff" opacity=".55" stroke-width="2"/><path d="M40 22H45V26H40Z" fill="#fff4af"/><g fill="#fdf2cd"><circle cx="12" cy="31" r="2.6"/><circle cx="37" cy="31" r="2.6"/></g>',
-  );
-}
+export const marker = (i) => '<span class="marker" style="--c:' + colors[i] + '">' + (i + 1) + "</span>";
 export function house(color, level = 0, grey = false) {
   const y = level > 1 ? 26 - level * 5 : 17;
   const body = grey ? "#495166" : "#fff4cf",
@@ -61,7 +54,6 @@ export function house(color, level = 0, grey = false) {
   );
 }
 const symbols = {
-  start: '<path fill="#ffdf91" d="M5 20L24 2L43 20H32V37H16V20Z"/>',
   rail: '<rect x="10" y="3" width="28" height="30" rx="8" fill="#fff"/><rect x="14" y="8" width="20" height="11" rx="3" fill="#33617e"/><path stroke="#32627c" stroke-width="4" d="M14 26H19M29 26H34"/><path stroke="#fff" stroke-width="3" d="M11 40L17 32M37 40L31 32M14 37H34"/>',
   air: '<path fill="#fff" d="M4 20L18 15L21 1Q24 -2 27 1L30 15L44 20V25L28 23L27 32L33 37V40L24 38L15 40V37L21 32L20 23L4 25Z" transform="rotate(38 24 21)"/>',
   road: '<path fill="#fff" d="M4 39L16 3H22L12 39ZM44 39L32 3H26L36 39ZM22 37L23 24H25L26 37ZM23 18V9H25V18Z"/>',
@@ -83,4 +75,26 @@ export function die(n) {
       .join("") +
     "</span>"
   );
+}
+
+// Small end stations face the adjacent tile, independent of camera angle.
+export function terminal(kind) {
+  const rail = `
+ <rect x="19" width="22" height="42" fill="#524640"/>
+ <path d="M20 3h20M20 9h20M20 15h20M20 21h20M20 27h20" stroke="#ca9762" stroke-width="3"/>
+ <path d="M24 0v40M36 0v40" stroke="#f5e9d5" stroke-width="2"/>
+ <path d="M4 25H56V48H4Z" fill="#ddbd8f" stroke="#674f41"/>
+ <path d="M8 27H52V45H8Z" fill="#386078"/>
+ <path d="M11 27V44M19 27V44M41 27V44M49 27V44" stroke="#e8d7b5" stroke-width="2"/>
+ <path d="M0 31L8 17H52L60 31V34H0Z" fill="#41677b" stroke="#f4e2bd" stroke-width="2"/>
+ <path d="M7 28L11 20H49L53 28Z" fill="#92bfcb"/>
+ <rect x="21" y="23" width="18" height="24" rx="2" fill="#f2dfb8"/>
+ <circle cx="30" cy="30" r="5" fill="#fff" stroke="#72553c"/>
+ <path d="M30 26v4l3 1" stroke="#354352" fill="none"/>
+ <path d="M25 47V37H35V47" fill="#345063"/>`;
+  const air = `
+ <path d="M17 0V46H43V0" fill="#444c51" stroke="#ccc2a5" stroke-width="2"/>
+ <path d="M30 0V46" stroke="#fff" stroke-dasharray="5 4" stroke-width="2"/>
+ <path fill="#fff" stroke="#497597" stroke-width="1.5" d="M28 11Q30 3 32 11L34 21L51 29V33L34 29L33 38L39 42V45L30 43L21 45V42L27 38L26 29L9 33V29L26 21Z"/>`;
+  return '<svg viewBox="0 0 60 50" aria-hidden="true">' + (kind === "rail" ? rail : air) + "</svg>";
 }

@@ -47,7 +47,7 @@ test("交换后先让主动方选收入，再处理被动方抽卡", () => {
   next(s);
   assert.deepEqual(
     s.players.map((p) => p.cash),
-    [1100, 1100],
+    [1700, 1600],
   );
 });
 test("高铁跨起点领一次，飞机跨起点不领，不连续乘车", () => {
@@ -57,11 +57,11 @@ test("高铁跨起点领一次，飞机跨起点不领，不连续乘车", () =>
   next(s);
   assert.equal(s.players[0].pos, 6);
   next(s, "cash");
-  assert.equal(s.players[0].cash, 1270);
+  assert.equal(s.players[0].cash, 1770);
   assert.equal(s.queue.length, 0);
   land(s, 60);
   next(s, "fly:12");
-  assert.equal(s.players[0].cash, 1190);
+  assert.equal(s.players[0].cash, 1690);
   assert.equal(s.queue.length, 0);
 });
 test("刚好抵达起点只领一次，权力封顶", () => {
@@ -72,7 +72,6 @@ test("刚好抵达起点只领一次，权力封顶", () => {
   next(s);
   next(s);
   next(s, "power");
-  next(s);
   next(s);
   assert.equal(s.players[0].power, 100);
   assert.equal(s.prompt.who, 1);
@@ -95,7 +94,7 @@ test("清算可选择资产，出售后倒计时不重置", () => {
   assert.equal(t.prompt.until, 60000);
   next(t, null, 60000);
   assert.equal(t.players[0].cash, 140);
-  assert.equal(t.players[1].cash, 1200);
+  assert.equal(t.players[1].cash, 1700);
 });
 test("过期按价值低到高卖，认输和资不抵债立即结算", () => {
   const s = pending(80);
@@ -105,11 +104,11 @@ test("过期按价值低到高卖，认输和资不抵债立即结算", () => {
   const t = pending();
   next(t, "quit");
   assert.equal(t.winner, 1);
-  assert.equal(t.players[1].cash, 1200);
+  assert.equal(t.players[1].cash, 1700);
   const u = pending(400);
   next(u, "auto");
   assert.equal(u.winner, 1);
-  assert.equal(u.players[1].cash, 1340);
+  assert.equal(u.players[1].cash, 1840);
   assert.equal(step(u, null), false);
 });
 test("过路费不随权力变化，收购时另行付费耗权", () => {
@@ -121,12 +120,12 @@ test("过路费不随权力变化，收购时另行付费耗权", () => {
   next(s);
   assert.deepEqual(
     s.players.map((p) => p.cash),
-    [640, 1360, 1000],
+    [1245, 1755, 1500],
   );
   next(s, "take");
   assert.deepEqual(
     s.players.map((p) => p.cash),
-    [532, 1468, 1000],
+    [1137, 1863, 1500],
   );
   assert.equal(s.players[0].power, 15);
   assert.equal(s.lots[1].owner, 0);
@@ -165,5 +164,54 @@ test("完整对局可在任一步保存续玩，随机结果一致，出局玩�
     }
     assert.notEqual(s.winner, null);
     assert.deepEqual(s, copy);
+  }
+});
+
+test("各人数使用独立起点，所有起点都是收入格，出生不结算", () => {
+  for (const group of [
+    [0, 36],
+    [0, 24, 48],
+    [0, 14, 36, 50],
+  ]) {
+    const s = create(group.length, 7, []);
+    assert.deepEqual(
+      s.players.map((p) => p.home),
+      group,
+    );
+    assert.deepEqual(
+      s.players.map((p) => p.pos),
+      group,
+    );
+    assert.ok(s.players.every((p) => p.cash === 1500 && p.power === 0 && map[p.home].kind === "income"));
+    assert.equal(s.prompt.op, "roll");
+  }
+  assert.equal(map.length, 72);
+  for (const [type, count] of Object.entries({ income: 12, rail: 4, air: 2, lot: 36 })) {
+    assert.equal(map.filter((t) => t.kind === type).length, count);
+  }
+  assert.ok(map.filter((t) => t.kind === "lot").every((t) => t.id % 2 === 1));
+});
+test("二号过自己的起点先领奖后落地，路过一号起点不发奖", () => {
+  const s = fixture(2),
+    p = s.players[1];
+  s.turn = 1;
+  p.pos = 34;
+  s.queue = [{ op: "walk", who: 1, steps: 3 }];
+  next(s);
+  next(s);
+  assert.deepEqual(s.prompt, { op: "income", who: 1, id: 36, bonus: true });
+  next(s, "cash");
+  assert.equal(p.cash, 1800);
+  next(s);
+  assert.equal(s.prompt.op, "buy");
+  assert.equal(s.prompt.id, 37);
+  for (const steps of [2, 3]) {
+    p.pos = 70;
+    s.prompt = null;
+    s.queue = [{ op: "walk", who: 1, steps }];
+    next(s);
+    next(s);
+    assert.equal(s.prompt.op, steps === 2 ? "income" : "buy");
+    assert.ok(!s.prompt.bonus);
   }
 });

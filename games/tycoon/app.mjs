@@ -1,5 +1,8 @@
+import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=2";
+import { modelIndex } from "./buildings.mjs?v=2";
 import {
   map,
+  homes,
   cities,
   kinds,
   create,
@@ -13,9 +16,9 @@ import {
   cards,
   profiles,
   assetCost,
-} from "./rules.mjs";
-import { decide } from "./bot.mjs";
-import { icon, seal, car, special, colors, districts, house, die } from "./art.mjs";
+} from "./rules.mjs?v=2";
+import { decide } from "./bot.mjs?v=2";
+import { icon, seal, marker, terminal, special, colors, districts, house, die } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 const key = "tycoon";
 const names = ["红", "蓝", "黄", "紫"];
@@ -52,14 +55,20 @@ function beep(f = 560, len = 0.09) {
 }
 function read() {
   const s = arcadeSaves.read(key)?.state;
-  if (s?.version !== 1 || !Array.isArray(s.players) || !Array.isArray(s.log)) return null;
+  if (![1, 2].includes(s?.version) || !Array.isArray(s.players) || !Array.isArray(s.log)) return null;
   if (s.players.some((p) => !/^([一-龥0-9]+)$/.test(p.name)) || s.log.some((e) => /[<>]/.test(e.text)))
     return null;
+  if (s.version === 1) {
+    s.players.forEach((p, i) => (p.home = homes(s.players.length)[i]));
+    for (const q of [s.prompt, ...s.queue]) if (q?.op === "income" && q.id === 0) q.bonus = true;
+    s.version = 2;
+    s.log.push({ round: s.round, text: "旧局已沿用原现金、位置和资产，后续使用个人起点与新版租金。" });
+  }
   return s;
 }
 function save() {
   saveFailed = !arcadeSaves.write(key, {
-    version: 1,
+    version: 2,
     summary: state.winner === null ? "第 " + state.round + " 轮 · " + state.players.length + " 人" : "已结束",
     state,
   });
@@ -77,12 +86,12 @@ function reset() {
   clearTimeout(timer);
   busy = paused = false;
   $("airspace").replaceChildren();
-  $("board").classList.remove("large");
-  zoomLabel();
+  resetCamera();
 }
 function setup() {
   reset();
   state = null;
+  document.body.classList.remove("playing");
   $("feed").hidden = true;
   const saved = read();
   $("round").textContent = "6 城 · 72 格";
@@ -99,7 +108,7 @@ function setup() {
       .map(
         (h, i) =>
           '<div class="seat">' +
-          car(i) +
+          marker(i) +
           "<b>" +
           names[i] +
           "方</b>" +
@@ -117,7 +126,7 @@ function setup() {
           "</div>",
       )
       .join("") +
-    '<p class="note">每人携 1,000 万从林州出发，随机决定先后。经营产业，积累权力，坚持到最后一人。</p>' +
+    '<p class="note">每人携 1,500 万分区出发，随机决定先后。坚持到最后一人。地图中的建筑为预览，开局后全部开放。</p>' +
     btn(icon("die") + "开始游戏", "data-new", "primary") +
     (saved && saved.winner === null
       ? btn("继续第 " + saved.round + " 轮 · " + saved.players.length + " 人", "data-resume")
@@ -128,27 +137,39 @@ function setup() {
 function start(s) {
   reset();
   state = s;
+  document.body.classList.add("playing");
   save();
   $("feed").hidden = false;
   draw();
+  startCamera();
   schedule();
 }
-function coords(i) {
-  return i < 14 ? [0, 14 - i] : i < 36 ? [i - 14, 0] : i < 50 ? [22, i - 36] : [72 - i, 14];
-}
-function xy(i) {
-  const [x, y] = coords(i);
-  return [((x + 0.5) * 100) / 23, ((y + 0.5) * 100) / 15];
-}
-function tileBody(t) {
-  const a = state?.lots[t.id];
-  if (a)
-    return house(colors[a.owner], a.level, a.grey) + "<span>" + (a.grey ? "灰" : "白") + a.level + "</span>";
+const preview = Object.fromEntries(
+  [1, 5, 9, 15, 19, 25, 31, 35, 39, 45, 49, 53, 57, 61, 67, 71].map((id, i) => [
+    id,
+    { owner: (i + Math.floor(i / 4)) % 4, level: (i % 4) + 1, grey: i % 8 >= 4 },
+  ]),
+);
+function tileBody(t, a) {
+  if (a) {
+    const index = modelIndex(a);
+    return (
+      '<i class="estate" style="background-position:' +
+      ((index % 8) * 100) / 7 +
+      "% " +
+      (a.owner * 100) / 3 +
+      '%"></i><span class="grade">' +
+      (a.grey ? "灰" : "白") +
+      a.level +
+      "</span>"
+    );
+  }
   return (
+    '<div class="face">' +
     (t.kind === "lot" ? house(districts[t.d]) : special(t.kind)) +
     "<span>" +
     (t.kind === "lot" ? t.price : kinds[t.kind]) +
-    "</span>"
+    "</span></div>"
   );
 }
 function buildMap() {
@@ -185,62 +206,65 @@ function buildMap() {
     cell.title = t.id + " · " + t.name;
     cell.setAttribute("aria-label", cell.title);
     cell.onclick = () => inspect(t);
+    if (["rail", "air"].includes(t.kind)) {
+      const rot = x === 0 ? -90 : x === 22 ? 90 : y === 0 ? 0 : 180;
+      $("board").insertAdjacentHTML(
+        "beforeend",
+        '<div class="terminal" style="left:' +
+          ((x + 0.5) / 23) * 100 +
+          "%;top:" +
+          ((y + 0.5) / 15) * 100 +
+          "%;transform:translate(-50%,-50%) rotate(" +
+          rot +
+          'deg) translateY(110%)">' +
+          terminal(t.kind) +
+          "</div>",
+      );
+    }
     $("track").append(cell);
   }
 }
 function board() {
   for (const t of map) {
-    const a = state?.lots[t.id],
+    const a = (state?.lots ?? preview)[t.id],
       cell = $("tile" + t.id);
     const version = a ? [a.owner, a.grey, a.level].join("-") : "none";
     if (cell.dataset.version !== version) {
       cell.dataset.version = version;
       cell.style.setProperty("--stripe", a ? colors[a.owner] : districts[t.d]);
       cell.classList.toggle("owned", !!a);
-      cell.innerHTML = tileBody(t);
+      cell.innerHTML = tileBody(t, a);
     }
     cell.classList.toggle(
       "active",
       state?.players[state.prompt?.who ?? state.order[state.turn]]?.pos === t.id,
     );
   }
-  const players = state?.players.filter((p) => !p.out) || [];
-  $("cars").innerHTML = players
-    .map((p) => {
-      const group = players.filter((x) => x.pos === p.pos),
-        i = group.indexOf(p);
-      let [x, y] = xy(p.pos);
-      if (group.length > 1) {
-        x += i % 2 ? 1.05 : -1.05;
-        y += i > 1 ? 1.45 : -1.45;
-      }
-      x = Math.max(group.length > 1 ? 1.7 : 2.5, Math.min(group.length > 1 ? 98.3 : 97.5, x));
-      y = Math.max(group.length > 1 ? 2.6 : 4.4, Math.min(group.length > 1 ? 98 : 96.7, y));
-      return (
-        '<div id="car' +
-        p.id +
-        '" class="car ' +
-        (group.length > 1 ? "group" : "") +
-        '" style="--c:' +
-        colors[p.id] +
-        ";left:" +
-        x +
-        "%;top:" +
-        y +
-        '%">' +
-        car(p.id) +
-        "<b>" +
-        (p.id + 1) +
-        "</b></div>"
-      );
-    })
-    .join("");
+  $("track")
+    .querySelectorAll(".origin")
+    .forEach((n) => n.remove());
+  const points = state ? state.players.map((p) => p.home) : homes(count);
+  points.forEach((id, i) => {
+    const tile = $("tile" + id);
+    tile.insertAdjacentHTML(
+      "beforeend",
+      '<i class="origin" style="--c:' + colors[i] + '">' + icon("flag") + "</i>",
+    );
+  });
+  sync(state, preview);
 }
 function inspect(t) {
   const a = state?.lots[t.id];
   const describe = {
-    start: "经过或停留可选 300 万或 30 权力。直接传送不领取。",
-    income: "停留可选 " + t.cash + " 万或 " + t.cash / 10 + " 权力。",
+    income:
+      "普通停留可选 " +
+      t.cash +
+      " 万或 " +
+      t.cash / 10 +
+      " 权力。" +
+      (state?.players.some((p) => p.home === t.id)
+        ? "步行或乘高铁经过、抵达自己的起点时，改为 300 万或 30 权力，仅领一次。"
+        : ""),
     jail: "暂停两回合。下次行动时可支付 100 万保释。",
     good: "抽取一张机会卡，立即生效。",
     fate: "抽取一张命运卡，立即判定。",
@@ -256,6 +280,12 @@ function inspect(t) {
       "市 · 第 " +
       t.id +
       " 格</p>" +
+      (state
+        ? state.players
+            .filter((p) => p.home === t.id)
+            .map((p) => pair("个人起点", badge(p)))
+            .join("")
+        : "") +
       (t.kind !== "lot"
         ? describe[t.kind]
         : a
@@ -282,6 +312,7 @@ function playerInfo(p) {
     pair("现金", p.cash + " 万") +
       pair("权力", p.power + " / 100") +
       pair("总资产", worth(state, p) + " 万") +
+      pair("个人起点", map[p.home].name + " · 第 " + p.home + " 格") +
       pair("当前位置", map[p.pos].name) +
       (p.shield ? "下次免租" : "") +
       "<h3>名下产业</h3>" +
@@ -306,7 +337,7 @@ function actionText(q, p) {
     case "roll":
       return [p.name + "的回合", t.name + " · 掷两枚骰子前进" + (p.shield ? " · 下次免租" : "")];
     case "income":
-      return [q.id ? "领取收入" : "起点奖励", "现金与权力二选一，权力最多 100。"];
+      return [q.bonus ? "个人起点奖励" : "领取收入", "现金与权力二选一，权力最多 100。"];
     case "buy":
       return [
         t.city + " · " + t.name + "（无主）",
@@ -345,7 +376,6 @@ function actionText(q, p) {
   }
 }
 function draw() {
-  board();
   const s = state,
     q = s.prompt,
     i = q?.who ?? s.order[s.turn],
@@ -367,7 +397,7 @@ function draw() {
         '" class="player ' +
         (x.out ? "out" : i === x.id ? "turn" : "") +
         '">' +
-        car(x.id) +
+        marker(x.id) +
         '<div><div class="row">' +
         badge(x) +
         "<small>" +
@@ -436,6 +466,7 @@ function draw() {
     '</div><div class="action">' +
     action +
     "</div>";
+  board();
   $("toast").textContent = saveFailed ? "本地存档失败，请检查浏览器存储权限" : "";
   countdown();
 }
@@ -460,10 +491,7 @@ async function animate(fx) {
   const time = (n) => Math.max(50, n / speed);
   const layer = $("airspace"),
     token = generation;
-  const carNode = $("car" + fx.who);
-  if (carNode) carNode.style.zIndex = 2;
   if (fx.card) {
-    if ($("board").classList.contains("large")) centerBoard(50, 50);
     layer.innerHTML =
       '<div class="event"><small>' +
       kinds[fx.type] +
@@ -491,72 +519,12 @@ async function animate(fx) {
       await wait(time(390));
     }
   }
-  if (fx.kind === "walk") {
-    const n = (fx.to - fx.from + 72) % 72;
-    for (let i = 1; i <= n; i++) {
-      const [x, y] = xy((fx.from + i) % 72);
-      carNode.style.left = x + "%";
-      carNode.style.top = y + "%";
-      carNode.style.transitionDuration = time(105) + "ms";
-      beep(390 + i * 28, 0.045);
-      await wait(time(112));
-    }
-  }
-  if (["swap", "rail", "air", "transfer"].includes(fx.kind)) {
-    const fly = (el, from, to) => {
-      const [x, y] = xy(from),
-        [u, v] = xy(to);
-      return el.animate(
-        [
-          { left: x + "%", top: y + "%", transform: "translate(-50%,-50%)" },
-          {
-            left: (x + u) / 2 + "%",
-            top: (y + v) / 2 + (y + v > 100 ? -12 : 12) + "%",
-            transform: "translate(-50%,-50%) scale(1.55)",
-          },
-          { left: u + "%", top: v + "%", transform: "translate(-50%,-50%)" },
-        ],
-        { duration: time(1150), easing: "ease-in-out", fill: "forwards" },
-      );
-    };
-    let el = carNode;
-    if (fx.kind === "swap") fly($("car" + fx.other), fx.to, fx.from);
-    if (["air", "rail"].includes(fx.kind)) {
-      carNode.hidden = true;
-      const [x, y] = xy(fx.from),
-        [u, v] = xy(fx.to);
-      const bend = y + v > 100 ? -12 : 12;
-      const midY = (y + v) / 2 + bend;
-      layer.innerHTML =
-        '<svg class="route" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M' +
-        x +
-        " " +
-        y +
-        " L" +
-        (x + u) / 2 +
-        " " +
-        midY +
-        " L" +
-        u +
-        " " +
-        v +
-        '"/></svg><div class="float">' +
-        special(fx.kind) +
-        "</div>";
-      el = layer.lastElementChild;
-    }
-    beep(640, 0.35);
-    await fly(el, fx.from, fx.to).finished.catch(() => {});
-    layer.replaceChildren();
-  }
   if (fx.kind === "build") {
     board();
     beep(720, 0.19);
-    await $("tile" + fx.id).animate(
-      [{ transform: "scale(.6)" }, { transform: "scale(1.4)" }, { transform: "scale(1)" }],
-      time(390),
-    ).finished;
   }
+  if (["swap", "rail", "air"].includes(fx.kind)) beep(640, 0.35);
+  await motion(fx, time, (i) => beep(390 + i * 28, 0.045));
 }
 async function act(k) {
   if (busy || paused || !state) return;
@@ -577,8 +545,6 @@ async function act(k) {
   if (token !== generation) return;
   busy = false;
   draw();
-  if ($("board").classList.contains("large") && state.prompt)
-    centerBoard(...xy(state.players[state.prompt.who].pos));
   schedule();
 }
 function countdown() {
@@ -665,20 +631,6 @@ $("history").onclick = () =>
       .map((e) => '<div class="entry"><small>第 ' + e.round + " 轮</small>" + e.text + "</div>")
       .join(""),
   );
-function centerBoard(x, y) {
-  const v = $("view");
-  v.scrollTo((v.scrollWidth * x) / 100 - v.clientWidth / 2, (v.scrollHeight * y) / 100 - v.clientHeight / 2);
-}
-function zoomLabel() {
-  $("zoom").innerHTML = icon("zoom") + ($("board").classList.contains("large") ? "全图" : "放大");
-}
-$("zoom").onclick = () => {
-  if ($("board").classList.toggle("large")) {
-    const [x, y] = xy(state?.players[state.prompt?.who ?? state.order[state.turn]]?.pos ?? 0);
-    centerBoard(x, y);
-  }
-  zoomLabel();
-};
 $("sound").onclick = () => {
   sound = !sound;
   $("sound").innerHTML = icon(sound ? "sound" : "mute") + (sound ? "音效开" : "音效关");
@@ -689,8 +641,8 @@ $("rules").onclick = () =>
   dialog(
     "玩法手册",
     `
-<h3>最后一人获胜</h3>每人从 1,000 万、0 权力出发，沿箭头绕行。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。多人在同一设备上轮流操作。每步在本浏览器自动覆盖保存，暂停后可回到准备页。
-<h3>置业和升级</h3>格子数字是白产单价。灰产每级只需六成价格，另耗 5 权力。每次落在自己的产业可升一级，最高四级。白产基础租金为白产单价的 80%，灰产为 120%，每升级翻倍。旗帜及色带代表业主。权力不影响租金，服刑期间照收。
+<h3>最后一人获胜</h3>每人从 1,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。多人在同一设备上轮流操作。每步在本浏览器自动覆盖保存，暂停后可回到准备页。
+<h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>格子数字是白产单价。灰产每级只需六成价格，另耗 5 权力。每次落在自己的产业可升一级，最高四级。以白产单价为基准，白产各级租金为 55%、160%、320%、640%，灰产为 85%、240%、480%、960%。建筑地基与屋顶旗帜代表业主，收入格彩旗代表个人起点。权力不影响租金，服刑期间照收。
 <h3>先付租，再收购</h3>收购款交给原业主，保留性质、等级。价格按当前性质的标准单价 × 等级 × 下表比例计算。每格最多一次交易，玩家不可私下转让。
 ` +
       pair("买方权力差", "白产 / 灰产 / 耗权") +
@@ -700,7 +652,7 @@ $("rules").onclick = () =>
       pair("+1 至 +19", "150% / 100% / 5") +
       pair("≥ +20", "130% / 60% / 10") +
       `
-<h3>移动与收入</h3>经过起点可选 300 万或 30 权力，停留只领一次。收入格二选一，10 万对应 1 权力，最高 100。职务仅作展示。高铁 30 万前往下一站，跨起点领奖。飞机 80 万直达其他机场，不领起点奖。两者抵达后不再触发交通。高速免费再掷一枚骰子。直接传送不领奖。
+<h3>移动与收入</h3>步行或高铁经过自己的旗帜可选 300 万或 30 权力，正好落在自己起点只领起点奖。其他人的旗帜按普通收入格处理。收入格二选一，10 万对应 1 权力，最高 100。职务仅作展示。高铁 30 万前往下一站，跨起点领奖。飞机 80 万直达其他机场，不领起点奖。两者抵达后不再触发交通。高速免费再掷一枚骰子。直接传送不领奖。
 <h3>监狱与交换</h3>入狱暂停两回合，可付 100 万保释并行动。交换时同时移动，立即解除旧刑期，先结算抽卡者再结算对方，入狱重新计两回合。每回合最多结算 16 次落点。
 <h3>债务清算</h3>现金不足有 60 秒选择变卖，按当前产业标准总价的一半回收。倒计时包含离线和暂停时间，超时从最便宜的开始卖。仍不足或主动认输即出局。认输也优先偿还，剩余产业清空。仅剩一人立刻结束。
 <h3>抽卡即生效</h3>每类卡抽完再洗牌。并列随机，要求权力高低却全员相等时失效。
@@ -715,8 +667,11 @@ $("rules").onclick = () =>
         )
         .join(""),
   );
-buildMap();
-const mode = new URLSearchParams(location.search).get("mode");
-const saved = read();
-if (mode !== "new" && saved && saved.winner === null) start(saved);
-else setup();
+export function init() {
+  buildMap();
+  prepare();
+  const mode = new URLSearchParams(location.search).get("mode");
+  const saved = read();
+  if (mode !== "new" && saved && saved.winner === null) start(saved);
+  else setup();
+}

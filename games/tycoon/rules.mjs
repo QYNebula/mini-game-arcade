@@ -2,7 +2,6 @@
 // and queued work are part of the snapshot, so resuming never rolls twice.
 export const cities = ["林州", "京州", "吕州", "岩台", "端州", "平州"];
 export const kinds = {
-  start: "起点",
   lot: "地块",
   income: "收入",
   good: "机会",
@@ -20,21 +19,24 @@ const streets = [
   "科技园 新城 创业街 体育馆 春和里 中央路 会展城",
   "金穗村 稻香里 清河镇 茶山 桃源路 梨园 望江村",
 ];
+// Odd indices stay buildable across map versions, so old deeds remain valid.
+const spaces = {
+  income: [0, 4, 10, 14, 24, 28, 36, 40, 48, 50, 58, 64],
+  good: [2, 16, 26, 34, 38, 52, 54, 62],
+  fate: [8, 20, 32, 44, 56, 68],
+  rail: [6, 18, 42, 66],
+  air: [12, 60],
+  road: [30],
+  jail: [22, 46, 70],
+};
+export function homes(count) {
+  return { 2: [0, 36], 3: [0, 24, 48], 4: [0, 14, 36, 50] }[count];
+}
 export const map = cities.flatMap((city, d) => {
-  const row = [
-    d === 0 ? "start" : d % 2 ? "air" : "road",
-    "lot",
-    "good",
-    "lot",
-    "income",
-    "lot",
-    "rail",
-    "lot",
-    "fate",
-    "lot",
-    d % 2 ? "jail" : "good",
-    "lot",
-  ];
+  const row = Array.from(
+    { length: 12 },
+    (_, j) => Object.keys(spaces).find((k) => spaces[k].includes(d * 12 + j)) ?? "lot",
+  );
   const names = streets[d].split(" ");
   return row.map((kind, j) => ({
     id: 12 * d + j,
@@ -42,7 +44,7 @@ export const map = cities.flatMap((city, d) => {
     d,
     kind,
     name: kind === "lot" ? names.shift() : city + kinds[kind],
-    cash: kind === "start" ? 300 : [100, 150, 200][d % 3],
+    cash: [100, 150, 200][(d + Math.floor(j / 2)) % 3],
     price: [300, 500, 400, 300, 400, 300][d],
   }));
 });
@@ -53,7 +55,8 @@ export const rank = (power) =>
   ];
 export const assetCost = (id, grey) => map[id].price * (grey ? 0.6 : 1);
 export const value = (id, a) => assetCost(id, a.grey) * a.level;
-export const rent = (id, a) => Math.round(map[id].price * (a.grey ? 1.2 : 0.8) * [1, 2, 4, 8][a.level - 1]);
+export const rent = (id, a) =>
+  Math.round(map[id].price * (a.grey ? [0.85, 2.4, 4.8, 9.6] : [0.55, 1.6, 3.2, 6.4])[a.level - 1]);
 export function quote(id, a, diff) {
   const i = diff <= -20 ? 0 : diff < 0 ? 1 : diff === 0 ? 2 : diff < 20 ? 3 : 4;
   const pct = (a.grey ? [200, 150, 120, 100, 60] : [0, 200, 180, 150, 130])[i];
@@ -95,15 +98,16 @@ export function create(count, seed, humanSeats = [0]) {
         : "玩家" + (id + 1)
       : ["程远", "林小满", "周明川", "乔安"][id],
     human: humanSeats.includes(id),
-    cash: 1000,
+    cash: 1500,
     power: 0,
-    pos: 0,
+    pos: homes(count)[id],
+    home: homes(count)[id],
     jail: 0,
     shield: false,
     out: false,
   }));
   const s = {
-    version: 1,
+    version: 2,
     players,
     seed,
     order: [],
@@ -143,14 +147,19 @@ function end(s) {
   } while (s.players[s.order[s.turn]].out);
   start(s);
 }
+export function crossesHome(p, from, distance) {
+  const ahead = (p.home - from + 72) % 72 || 72;
+  return distance >= ahead;
+}
 function move(s, p, dest, mode, trigger = true) {
   const from = p.pos;
   p.pos = dest % 72;
   p.jail = 0;
   s.fx = { kind: mode, who: p.id, from, to: p.pos };
   log(s, p.name + "抵达" + map[p.pos].name);
-  if (trigger) push(s, land(p));
-  if (dest >= 72 && (mode === "walk" || mode === "rail")) push(s, job("income", p, { id: 0 }));
+  const reward = (mode === "walk" || mode === "rail") && crossesHome(p, from, dest - from);
+  if (trigger && !(reward && p.pos === p.home)) push(s, land(p));
+  if (reward) push(s, job("income", p, { id: p.home, bonus: true }));
 }
 function eliminate(s, p) {
   p.out = true;
@@ -351,7 +360,7 @@ function contrast(s, fn) {
 export function worth(s, p) {
   return owned(s, p).reduce((n, t) => n + value(t.id, s.lots[t.id]), p.cash);
 }
-function nextTile(p, kind) {
+export function nextTile(p, kind) {
   return [...map.slice(p.pos + 1), ...map.slice(0, p.pos)].find((t) => t.kind === kind);
 }
 function tile(s, p, t) {
@@ -362,8 +371,6 @@ function tile(s, p, t) {
     return;
   }
   switch (t.kind) {
-    case "start":
-      break; // Paid at crossing, never twice.
     case "income":
       ask(s, "income", p, { id: t.id });
       break;
@@ -446,8 +453,8 @@ export function choices(s) {
       return [make("roll", "掷骰子")];
     case "income":
       return [
-        make("cash", "领取 " + map[id].cash + " 万"),
-        make("power", "增加 " + map[id].cash / 10 + " 权力"),
+        make("cash", "领取 " + (s.prompt.bonus ? 300 : map[id].cash) + " 万"),
+        make("power", "增加 " + (s.prompt.bonus ? 300 : map[id].cash) / 10 + " 权力"),
       ];
     case "buy":
       return [build("white", "购买白产", false), build("grey", "购买灰产", true), skip];
@@ -505,7 +512,7 @@ export function step(s, key, now = Date.now()) {
       break;
     }
     case "income": {
-      const n = map[q.id].cash;
+      const n = q.bonus ? 300 : map[q.id].cash;
       if (key === "cash") p.cash += n;
       else power(p, n / 10);
       log(s, p.name + (key === "cash" ? "领取 " + n + " 万" : "增加 " + n / 10 + " 权力"));
