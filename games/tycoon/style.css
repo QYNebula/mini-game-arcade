@@ -1256,3 +1256,91 @@ dialog .line {
     min-height: 92px;
   }
 }
+
+.mode-tabs {
+  margin-top: 0;
+}
+#desk .copy-code {
+  margin: 0 0 12px;
+  min-height: 34px;
+}
+.tools-seat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 13px;
+}
+.mini {
+  padding: 8px 11px;
+  border-radius: 8px;
+  background: #dae9df;
+  color: #12433c;
+  font-size: 14px;
+  font-weight: 700;
+}
+#join {
+  border-block: 1px solid var(--rule);
+  padding: 16px 0;
+  margin: 14px 0;
+}
+#join label {
+  font-weight: 700;
+  display: block;
+  margin-bottom: 7px;
+}
+#join input {
+  min-width: 0;
+  width: 100%;
+  flex: 1;
+  padding: 10px;
+  border: 1px solid #ccc8ae;
+  background: #fffefa;
+  color: var(--ink);
+  border-radius: 9px;
+  font-size: 16px;
+}
+#room-code {
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+#join button {
+  background: var(--pine);
+  color: white;
+  padding: 11px 18px;
+}
+#net-error {
+  color: #a93421;
+  font-size: 14px;
+  margin: 8px 0;
+}
+.recovery {
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.recovery summary {
+  cursor: pointer;
+  margin-bottom: 5px;
+}
+.recovery b {
+  letter-spacing: 2px;
+  color: var(--pine);
+  font-size: 17px;
+  user-select: all;
+}
+.room-link {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 760px) {
+  .bar .room-link {
+    width: 66px;
+    white-space: normal;
+    line-height: 1.15;
+  }
+  .playing .bar:has(.room-link) {
+    padding: 1px;
+  }
+}

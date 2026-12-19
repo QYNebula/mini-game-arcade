@@ -1,11 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
+import * as tycoon from "./tycoon-room.js";
 import { games } from "./games.js";
 
 const protocol = "arcade-room-v1";
 const grace = 5 * 60 * 1000;
 const codes = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 const validCode = /^[2-9A-HJ-NP-Z]{6}$/;
-const isGame = (name) => Object.hasOwn(games, name);
+const isGame = (name) => name === "tycoon" || Object.hasOwn(games, name);
 const json = (data, status = 200) => Response.json(data, { status });
 const failure = (message, status) => json({ message }, status);
 const online = (sockets) => sockets.some((socket) => socket.readyState === WebSocket.OPEN);
@@ -98,7 +99,7 @@ export default {
     const url = new URL(request.url);
     const handled = async () => {
       if (request.method === "OPTIONS") return new Response(null, { status: 204 });
-      if (request.method === "GET" && url.pathname === "/health") return json({ service: "arcade-rooms", version: 1 });
+      if (request.method === "GET" && url.pathname === "/health") return json({ service: "arcade-rooms", version: 1, games: [...Object.keys(games), "tycoon"] });
       if (request.method === "POST" && url.pathname === "/api/rooms") {
         const data = await body(request);
         if (!isGame(data?.game)) return failure("暂不支持这个游戏。", 400);
@@ -124,7 +125,7 @@ export default {
           return failure("座位已失效，请重新加入。", 410);
         }
         return env.ROOMS.getByName(code).fetch("https://room.internal/join", {
-          method: "POST", body: JSON.stringify({ game: data.game, token: data.token }),
+          method: "POST", body: JSON.stringify({ game: data.game, token: data.token, recovery: data.recovery }),
         });
       }
       return failure("找不到这个房间。", 404);
@@ -188,7 +189,23 @@ export class GameRoom extends DurableObject {
     };
   }
 
+  saveTycoon(room, effects = []) {
+    const now = Date.now();
+    const online = (id) => this.isOnline(id);
+    tycoon.reconcile(room, online, now);
+    const at = tycoon.deadline(room, online, now);
+    if (at !== null && at <= now && room.phase !== "playing") return this.closeRoom();
+    this.ctx.storage.kv.put("room", room);
+    this.ctx.waitUntil(at === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(at));
+    for (const socket of this.ctx.getWebSockets()) {
+      const id = socket.deserializeAttachment()?.id;
+      if (room.people.some(p => p.id === id))
+        send(socket, { type: "state", room: tycoon.view(room, id, online, effects) });
+    }
+  }
+
   commit(room, moved = false) {
+    if (room.game === "tycoon") return this.saveTycoon(room);
     const now = Date.now();
     const game = games[room.game];
     if (room.phase === "playing" && game.computer && !this.paused(room) &&
@@ -228,6 +245,7 @@ export class GameRoom extends DurableObject {
 
   expire(room, now) {
     if (!room) return null;
+    if (room.game === "tycoon") return room;
     let changed = false;
     // A new instance may be restored after an interrupted connection.
     for (const person of room.people) {
@@ -264,8 +282,8 @@ export class GameRoom extends DurableObject {
     if (path === "/create" && request.method === "POST") {
       if (room) return failure("房间码已被占用。", 409);
       const person = newPerson(1, now);
-      const seats = Array(games[data.game].seats).fill(null);
-      seats[0] = { kind: "human", id: person.id };
+      const seats = Array(data.game === "tycoon" ? 2 : games[data.game].seats).fill(null);
+      seats[0] = data.game === "tycoon" ? tycoon.newSeat(person) : { kind: "human", id: person.id };
       this.commit({
         code: data.code, game: data.game, phase: "lobby", host: person.id,
         seats, people: [person], nextNumber: 2, match: null, notice: "",
@@ -275,6 +293,12 @@ export class GameRoom extends DurableObject {
     if (!room) return failure("房间已关闭或不存在。", 404);
     if (path === "/join" && request.method === "POST") {
       if (room.game !== data.game) return failure("这个房间属于另一款游戏。", 404);
+      if (room.game === "tycoon" && data.recovery) {
+        const owner = room.people.find(p => p.recovery === data.recovery);
+        if (!owner) return failure("续玩密钥不正确。", 403);
+        if (this.isOnline(owner.id)) return failure("请先在原设备退出对局。", 409);
+        return json({ code: room.code, token: owner.token });
+      }
       if (data.token) {
         if (room.people.some((person) => person.token === data.token)) return json({ code: room.code, token: data.token });
         return failure("座位已失效，请重新加入。", 410);
@@ -282,6 +306,7 @@ export class GameRoom extends DurableObject {
       if (room.phase !== "lobby" || room.seats.every(Boolean)) return failure("房间已满或正在对局。", 409);
       if (room.people.length >= room.seats.length * 2) return failure("暂时无法加入，请稍后再试。", 409);
       const person = newPerson(room.nextNumber++, now);
+      if (room.game === "tycoon") room.seats[room.seats.indexOf(null)] = tycoon.newSeat(person);
       room.people.push(person);
       this.commit(room);
       return json({ code: room.code, token: person.token });
@@ -428,6 +453,19 @@ export class GameRoom extends DurableObject {
     let action;
     try { action = JSON.parse(message); } catch { return; }
     if (!action || typeof action !== "object") return;
+    if (room.game === "tycoon") {
+      if (action.type === "leave") {
+        if (room.phase === "lobby") removePerson(room, person.id);
+        this.closePerson(person.id, "你已离开房间。");
+        if (!room.people.length) return this.closeRoom();
+        return this.saveTycoon(room);
+      }
+      const online = (id) => this.isOnline(id);
+      const effects = [];
+      const error = tycoon.update(room, person.id, action, online, Date.now(), effects);
+      if (error) return send(socket, { type: "error", message: error, room: tycoon.view(room, person.id, online) });
+      return this.saveTycoon(room, effects);
+    }
     if (action.type === "leave") return this.leave(room, person);
     const error = this.update(room, person, action);
     if (error) send(socket, { type: "error", message: error, room: this.view(room, person.id) });
@@ -455,6 +493,13 @@ export class GameRoom extends DurableObject {
     const now = Date.now();
     const room = this.expire(this.load(), now);
     if (!room) return;
+    if (room.game === "tycoon") {
+      const effects = [];
+      const online = (id) => this.isOnline(id);
+      tycoon.reconcile(room, online, now);
+      tycoon.wake(room, online, now, effects);
+      return this.saveTycoon(room, effects);
+    }
     if (room.phase === "playing" && !this.paused(room) && room.match.aiAt && room.match.aiAt <= now) {
       const game = games[room.game];
       const seat = room.seats[game.turn(room.match.state)];

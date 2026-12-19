@@ -1,3 +1,4 @@
+import { network, tabs, lobby, roomMenu } from "./online.mjs";
 import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=2";
 import { modelIndex } from "./buildings.mjs?v=2";
 import {
@@ -67,6 +68,7 @@ function read() {
   return s;
 }
 function save() {
+  if (room) return;
   saveFailed = !arcadeSaves.write(key, {
     version: 2,
     summary: state.winner === null ? "第 " + state.round + " 轮 · " + state.players.length + " 人" : "已结束",
@@ -100,6 +102,7 @@ function setup() {
     die(5) +
     die(3) +
     '</div></div><div class="pad">' +
+    tabs() +
     '<div class="row"><b>对局人数</b><span class="caption">含电脑玩家</span></div><div class="segment">' +
     [2, 3, 4].map((n) => btn(n + " 人", 'data-count="' + n + '"', n === count ? "on" : "")).join("") +
     "</div>" +
@@ -243,7 +246,7 @@ function board() {
   $("track")
     .querySelectorAll(".origin")
     .forEach((n) => n.remove());
-  const points = state ? state.players.map((p) => p.home) : homes(count);
+  const points = state ? state.players.map((p) => p.home) : homes(room?.seats.length ?? count);
   points.forEach((id, i) => {
     const tile = $("tile" + id);
     tile.insertAdjacentHTML(
@@ -375,6 +378,115 @@ function actionText(q, p) {
       return ["高铁出行", "前往下一站，经过起点可领奖。"];
   }
 }
+let room = null,
+  lost = false,
+  queued = null,
+  sending = false,
+  clockDiff = 0;
+const controls = network({
+  prepare() {
+    room = queued = null;
+    lost = sending = saveFailed = false;
+    modal.close();
+    $("toast").textContent = "";
+    setup();
+  },
+  local: setup,
+  render: receive,
+  offline() {
+    lost = true;
+    sending = false;
+    if (!busy) renderRoom();
+    $("toast").textContent = "连接中断，正在重连…";
+  },
+});
+function roomDialog() {
+  if (room) dialog("房间 " + room.code, roomMenu(room));
+}
+function renderRoom() {
+  if (!room) return;
+  if (room.phase === "lobby") {
+    if (state) {
+      modal.close();
+      reset();
+      state = null;
+      document.body.classList.remove("playing");
+      $("feed").hidden = true;
+    }
+    $("round").textContent = "联机 · " + room.seats.length + " 人";
+    $("desk").innerHTML = lobby(room);
+    if (lost)
+      $("desk")
+        .querySelectorAll("[data-net]:not([data-net=exit])")
+        .forEach((b) => (b.disabled = true));
+    board();
+  } else {
+    paused = room.paused || lost;
+    draw();
+  }
+  if (modal.open && $("heading").textContent === "房间 " + room.code) roomDialog();
+  $("toast").textContent = lost ? "连接中断，正在重连…" : "";
+}
+async function receive(next, error) {
+  if (busy) {
+    queued = { next, error };
+    return;
+  }
+  const before = room;
+  const fresh = next.match && next.match.id !== before?.match?.id;
+  const oldRevision = state?.revision;
+  const animateMove =
+    !fresh &&
+    !lost &&
+    next.match &&
+    next.match.state.revision > oldRevision &&
+    next.match.effects.length &&
+    !document.hidden;
+  room = next;
+  sending = lost = false;
+  clockDiff = room.clock - Date.now();
+  if (next.match) {
+    if (fresh) {
+      modal.close();
+      reset();
+      document.body.classList.add("playing");
+      $("feed").hidden = false;
+    } else if (next.match.state.revision !== oldRevision && $("content").querySelector("[data-concede]"))
+      modal.close();
+    state = next.match.state;
+  }
+  if (animateMove) {
+    const token = generation;
+    busy = true;
+    $("desk")
+      .querySelectorAll("[data-key]")
+      .forEach((b) => (b.disabled = true));
+    try {
+      for (const fx of next.match.effects) {
+        if (token !== generation) return;
+        if (queued || document.hidden) break;
+        await animate(fx);
+      }
+    } catch {
+      $("airspace").replaceChildren();
+    }
+    if (token !== generation) return;
+    busy = false;
+  }
+  renderRoom();
+  if (fresh) startCamera();
+  if (error) {
+    $("toast").textContent = error;
+    setTimeout(() => {
+      if ($("toast").textContent === error) $("toast").textContent = "";
+    }, 3500);
+  }
+  if (queued) {
+    const q = queued;
+    queued = null;
+    receive(q.next, q.error);
+  }
+}
 function draw() {
   const s = state,
     q = s.prompt,
@@ -400,6 +512,7 @@ function draw() {
         marker(x.id) +
         '<div><div class="row">' +
         badge(x) +
+        (room?.seat === x.id ? " · 我" : room?.seats[x.id].delegated ? " · 代打" : "") +
         "<small>" +
         (x.out ? "出局" : x.jail ? "服刑 " + x.jail + " 回合" : rank(x.power) + (x.shield ? " · 免租" : "")) +
         "</small></div>" +
@@ -422,7 +535,24 @@ function draw() {
       ' 获胜</h2><p class="note">其余玩家均已出局。共历经 ' +
       s.round +
       " 轮。</p>" +
-      btn("返回准备", "data-menu", "primary");
+      (room ? btn("房间选项", "data-room", "primary") : btn("返回准备", "data-menu", "primary"));
+  } else if (room && paused) {
+    const absent = room.seats.flatMap((seat, i) =>
+      seat.kind === "human" && !seat.online && !seat.delegated && !s.players[i].out
+        ? [s.players[i].name]
+        : [],
+    );
+    action =
+      "<h2>" +
+      (lost ? "正在重连" : room.hold ? "房主已暂停" : "等待重连") +
+      '</h2><p class="note">' +
+      (lost
+        ? "网络恢复后自动同步。"
+        : absent.length
+          ? absent.join("、") + " 离线，房主可安排电脑代打。"
+          : "进度已保存在房间。") +
+      "</p>" +
+      btn("房间选项", "data-room", "primary");
   } else if (paused) {
     action =
       '<h2>对局已暂停</h2><p class="note">' +
@@ -437,7 +567,7 @@ function draw() {
     if (q.op === "debt" && p.human) action += '<p class="caption">选择要变卖的产业，每次卖一处。</p>';
     if (q.op === "roll")
       action += '<div class="dice">' + (s.dice.length ? s.dice : [5, 3]).map(die).join("") + "</div>";
-    if (p.human) {
+    if (p.human && (!room || room.seat === p.id)) {
       action += choices(s)
         .map((c) =>
           btn(
@@ -455,12 +585,18 @@ function draw() {
           ),
         )
         .join("");
-    } else action += '<p class="caption">电脑正在行动…</p>';
+    } else
+      action +=
+        '<p class="caption">' +
+        (p.human && !room?.seats[p.id].delegated ? "等待" + p.name + "选择…" : "电脑正在行动…") +
+        "</p>";
   } else action = "<h2>" + p.name + ' · 结算中</h2><p class="note">' + latest[0].text + "</p>";
   $("desk").innerHTML =
     '<div class="bar row"><b>本局玩家</b>' +
     btn(speed + "×", "data-speed", "") +
-    btn(paused ? "继续" : "暂停", "data-pause " + (busy || s.winner !== null ? "disabled" : ""), "") +
+    (room
+      ? btn("房间 " + room.code, "data-room", "room-link")
+      : btn(paused ? "继续" : "暂停", "data-pause " + (busy || s.winner !== null ? "disabled" : ""), "")) +
     '</div><div class="players">' +
     players +
     '</div><div class="action">' +
@@ -472,7 +608,7 @@ function draw() {
 }
 function schedule() {
   clearTimeout(timer);
-  if (!state || busy || paused || state.winner !== null) return;
+  if (room || !state || busy || paused || state.winner !== null) return;
   const q = state.prompt;
   if (q && state.players[q.who].human) return;
   timer = setTimeout(
@@ -528,6 +664,15 @@ async function animate(fx) {
 }
 async function act(k) {
   if (busy || paused || !state) return;
+  if (room) {
+    if (lost || sending || room.seat !== state.prompt?.who) return;
+    sending = controls.send({ type: "play", revision: state.revision, key: k });
+    if (sending)
+      $("desk")
+        .querySelectorAll("[data-key]")
+        .forEach((b) => (b.disabled = true));
+    return;
+  }
   clearTimeout(timer);
   const token = generation;
   if (!step(state, k)) return schedule();
@@ -550,9 +695,9 @@ async function act(k) {
 function countdown() {
   const q = state?.prompt;
   if (q?.op !== "debt" || busy || paused || !state.players[q.who].human) return;
-  const n = Math.max(0, Math.ceil((q.until - Date.now()) / 1000));
+  const n = Math.max(0, Math.ceil((q.until - Date.now() - (room ? clockDiff : 0)) / 1000));
   if ($("seconds")) $("seconds").textContent = n + " 秒";
-  if (!n) {
+  if (!n && !room) {
     if (modal.open) modal.close();
     act("auto");
   }
@@ -574,6 +719,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest("button");
   if (!b || b.disabled) return;
   const d = b.dataset;
+  if ("room" in d) roomDialog();
   if ("count" in d) {
     count = Number(d.count);
     setup();
@@ -641,7 +787,7 @@ $("rules").onclick = () =>
   dialog(
     "玩法手册",
     `
-<h3>最后一人获胜</h3>每人从 1,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。多人在同一设备上轮流操作。每步在本浏览器自动覆盖保存，暂停后可回到准备页。
+<h3>最后一人获胜</h3>每人从 1,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
 <h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>格子数字是白产单价。灰产每级只需六成价格，另耗 5 权力。每次落在自己的产业可升一级，最高四级。以白产单价为基准，白产各级租金为 55%、160%、320%、640%，灰产为 85%、240%、480%、960%。建筑地基与屋顶旗帜代表业主，收入格彩旗代表个人起点。权力不影响租金，服刑期间照收。
 <h3>先付租，再收购</h3>收购款交给原业主，保留性质、等级。价格按当前性质的标准单价 × 等级 × 下表比例计算。每格最多一次交易，玩家不可私下转让。
 ` +
@@ -670,6 +816,7 @@ $("rules").onclick = () =>
 export function init() {
   buildMap();
   prepare();
+  if (controls.fromURL()) return;
   const mode = new URLSearchParams(location.search).get("mode");
   const saved = read();
   if (mode !== "new" && saved && saved.winner === null) start(saved);

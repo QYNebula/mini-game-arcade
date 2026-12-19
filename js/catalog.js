@@ -43,6 +43,14 @@ const arcadeGames = [
     directEntry: true,
   },
   {
+    id: "tycoon",
+    category: "board",
+    title: "进步大亨",
+    summary: "掷骰置业，权衡钱与权，2 至 4 人同屏或联机",
+    entry: "games/tycoon/index.html?mode=new",
+    directEntry: true,
+  },
+  {
     id: "renmin",
     category: "board",
     title: "人民的名义",
