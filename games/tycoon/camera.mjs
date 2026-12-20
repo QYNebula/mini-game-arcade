@@ -17,6 +17,7 @@ const view = $("view"),
 const pointers = new Map();
 let renderer,
   three = false,
+  flat = false,
   angle = 0.15,
   tilt = 0.59,
   zoom = 1,
@@ -49,14 +50,16 @@ function setPins() {
   for (const { id, el, sale, text, price } of labels) {
     const point = center(id);
     // Keep ticket badges in a separate row when adjacent streets are only a few pixels apart.
-    if (price && station(id) && size < 38) {
+    if (price && station(id) && size < (flat ? 24 : 38)) {
       const axis = Math.abs(point[0]) === 11 ? 0 : 1;
       point[axis] -= Math.sign(point[axis]) * Math.max(1.25, 28 / size);
     }
     const [x, y] = project(point);
+    const compactOwner = flat && station(id) && !price && !sale && size < 33;
     position(el, x, y + (price || sale ? 0 : size * sy * 0.25));
     el.style.fontSize = clamp(size * 0.29, price && size < 14 ? 8 : 9, 14) + "px";
-    el.textContent = price ? text : size < 33 ? (sale ? "卖" : text === "停业" ? "停" : text) : text;
+    if (compactOwner) el.textContent = text.slice(0, 1);
+    else el.textContent = price ? text : size < 33 ? (sale ? "卖" : text === "停业" ? "停" : text) : text;
   }
   for (const p of pins) {
     const [x, y] = p.point;
@@ -94,19 +97,21 @@ export function focusModels(selected, sites) {
   renderModels();
 }
 export function showRegions() {
-  const old = { zoom, panX, panY, angle, tilt, follow };
+  const old = { zoom, angle, tilt, follow },
+    anchor = worldAt();
   zoom = 1;
   angle = 0;
   tilt = 0.32;
   follow = false;
   draw();
   return () => {
-    ({ zoom, panX, panY, angle, tilt, follow } = old);
-    draw();
+    ({ zoom, angle, tilt, follow } = old);
+    draw(anchor);
   };
 }
 function placeCities() {
   const labels = $("labels");
+  const compactFares = flat && !$("rent-key").hidden && size < 24;
   labels.style.fontSize = clamp(size * 0.4, 10, 19) + "px";
   labels.classList.toggle("compact", size * sy < 18);
   for (const b of labels.children) {
@@ -114,7 +119,13 @@ function placeCities() {
     const axis = Math.abs(at[0]) === 11 ? 0 : 1;
     // Bring corner-city plates away from the adjacent side and its traffic badges.
     if (axis === 1) at[0] *= 0.8;
-    at[axis] -= Math.sign(at[axis]) * clamp(1.7 + 14 / size, 2.1, 3.6);
+    const inset = clamp(1.7 + 14 / size, 2.1, 3.6);
+    // Separate ticket prices from the plates along the edge, not towards the middle.
+    if (compactFares) {
+      if (axis === 0) at[1] = Math.sign(at[1]) * 2.8;
+      else at[0] *= 0.64;
+    }
+    at[axis] -= Math.sign(at[axis]) * inset;
     position(b, ...project(at));
   }
 }
@@ -142,7 +153,12 @@ function draw(anchor, offsetX = 0, offsetY = 0) {
   w = view.clientWidth;
   h = view.clientHeight;
   if (!w || !h) return;
-  const yaw = three ? angle : 0;
+  // A quarter turn fits the same 72 cells on tall screens. Labels stay upright.
+  const portrait =
+    flat &&
+    (h > w || (document.body.classList.contains("playing") && matchMedia("(orientation: portrait)").matches));
+  if (flat && zoom === 1 && !$("rent-key").hidden) h -= $("rent-key").offsetHeight + 5;
+  const yaw = three ? angle : portrait ? Math.PI / 2 : 0;
   cs = Math.cos(yaw);
   sn = Math.sin(yaw);
   sy = three ? Math.cos(tilt) : 1;
@@ -175,6 +191,7 @@ function draw(anchor, offsetX = 0, offsetY = 0) {
   board.style.setProperty("--counter", -yaw + "rad");
   position(board, w / 2 + panX, h / 2 + panY);
   board.classList.toggle("tiny", size < 29);
+  board.classList.toggle("portrait-board", portrait);
   $("amount").textContent = Math.round(100 * zoom) + "%";
   $("follow").classList.toggle("selected", follow);
   $("follow").setAttribute("aria-pressed", String(follow));
@@ -182,35 +199,41 @@ function draw(anchor, offsetX = 0, offsetY = 0) {
   renderModels();
   setPins();
 }
-function mode(enabled) {
+const modes = document.querySelectorAll(".switch [data-view]");
+function mode(requested) {
   const anchor = worldAt();
-  three = enabled && !!renderer;
+  three = requested === "3" && !!renderer;
+  flat = requested === "flat";
+  const selected = three ? "3" : flat ? "flat" : "2";
+  document.documentElement.classList.toggle("flat", flat);
   canvas.hidden = !three;
   board.classList.toggle("is3d", three);
   $("orbit").hidden = !three;
-  $("mode3").classList.toggle("selected", three);
-  $("mode2").classList.toggle("selected", !three);
-  $("mode3").disabled = !renderer;
-  $("mode3").title = renderer ? "立体视图" : "当前设备无法使用 WebGL";
+  for (const button of modes) {
+    const current = button.dataset.view === selected;
+    button.classList.toggle("selected", current);
+    button.setAttribute("aria-pressed", String(current));
+  }
   try {
-    localStorage.setItem("tycoon-view", three ? "3" : "2");
+    localStorage.setItem("tycoon-view", selected);
   } catch {}
   draw(anchor);
 }
 export function prepare() {
   const fallback = () => {
     renderer = null;
-    mode(false);
-    $("mode3").textContent = "3D 不可用";
+    $("mode3").disabled = true;
+    $("mode3").title = "当前设备无法使用 WebGL";
+    if (three) mode("2");
   };
   try {
     renderer = initModels(canvas, fallback);
   } catch {
     fallback();
   }
-  let saved = false;
+  let saved = "2";
   try {
-    saved = localStorage.getItem("tycoon-view") === "3";
+    saved = localStorage.getItem("tycoon-view");
   } catch {}
   mode(saved);
   new ResizeObserver(() => draw(worldAt())).observe(view);
@@ -233,14 +256,15 @@ export function resetCamera() {
 }
 export function sync(s, preview, seller, offers, viewer) {
   // Fit every sale candidate on screen once, then let the player zoom or drag.
+  let anchor;
   if (seller != null && !savedView) {
-    savedView = { zoom, panX, panY, follow, angle, tilt };
+    savedView = { zoom, anchor: worldAt(), follow, angle, tilt };
     zoom = 1;
     follow = false;
     angle = 0;
     tilt = 0.35;
   } else if (seller == null && savedView) {
-    if (s) ({ zoom, panX, panY, follow, angle, tilt } = savedView);
+    if (s) ({ zoom, anchor, follow, angle, tilt } = savedView);
     savedView = null;
   }
   const lots = s ? s.lots : preview;
@@ -297,7 +321,7 @@ export function sync(s, preview, seller, offers, viewer) {
     return { id: p.id, el, point: center(p.pos), offset: group.indexOf(p) - (group.length - 1) / 2 };
   });
   if (s) focus = s.players[active].pos;
-  draw();
+  draw(anchor);
 }
 function tween(duration, update) {
   return new Promise((done) => {
@@ -366,8 +390,7 @@ function magnify(z, x = w / 2, y = h / 2) {
   if (zoom === 1) panX = panY = 0;
   draw();
 }
-$("mode2").onclick = () => mode(false);
-$("mode3").onclick = () => mode(true);
+for (const button of modes) button.onclick = () => mode(button.dataset.view);
 $("larger").onclick = () => {
   if (zoom === 1 && pins.length) follow = true;
   magnify(zoom + 0.5);

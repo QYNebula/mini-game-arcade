@@ -9,7 +9,7 @@ import {
   resetCamera,
   focusModels,
   showRegions,
-} from "./camera.mjs?v=7";
+} from "./camera.mjs?v=8";
 import { modelIndex } from "./buildings.mjs?v=6";
 import {
   map,
@@ -164,6 +164,15 @@ const preview = Object.fromEntries(
     { owner: (i + Math.floor(i / 4)) % 4, level: (i % 4) + 1, grey: i % 8 >= 4 },
   ]),
 );
+function flatLot(t, a) {
+  if (!a) return '<span class="flat-lot"><span>' + t.name + "</span><b>" + t.price + "</b></span>";
+  const bars = [1, 2, 3, 4].map((n) => (n <= a.level ? '<i class="filled"></i>' : "<i></i>")).join("");
+  return `<span class="flat-lot${a.grey ? " grey" : ""}">
+    <span class="levels">${bars}</span>
+    <span>${t.name}</span>
+    <b><em>${a.owner + 1}</em><span>${a.grey ? "灰" : "白"}</span></b>
+  </span>`;
+}
 function tileBody(t, a) {
   if (a && !station(t.id)) {
     const index = modelIndex(a);
@@ -175,10 +184,12 @@ function tileBody(t, a) {
       '%"></i><span class="grade">' +
       (a.grey ? "灰" : "白") +
       a.level +
-      "</span>"
+      "</span>" +
+      flatLot(t, a)
     );
   }
   return (
+    (t.kind === "lot" ? flatLot(t, null) : "") +
     '<div class="face">' +
     (t.kind === "lot" ? house(districts[t.d]) : special(t.kind)) +
     "<span>" +
@@ -347,7 +358,10 @@ function board() {
       cell = $("tile" + t.id);
     const offer = offers.has(t.id);
     cell.classList.toggle("sellable", offer);
-    cell.setAttribute("aria-label", cell.title + (offer ? "，可变卖" : ""));
+    const description = a
+      ? "，玩家" + (a.owner + 1) + (station(t.id) ? "" : (a.grey ? "，灰产" : "，白产") + a.level + "级")
+      : "";
+    cell.setAttribute("aria-label", cell.title + description + (offer ? "，可变卖" : ""));
     const version = a ? [a.owner, a.grey, a.level].join("-") : "none";
     if (cell.dataset.version !== version) {
       cell.dataset.version = version;
@@ -1066,7 +1080,7 @@ $("rules").onclick = () =>
     "玩法手册",
     `
 <h3>最后一人获胜</h3>每人从 3,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
-<h3>查看地图</h3>全图分六市，每市 12 格，金线分界。点城市铭牌查看范围，再点一次或点空白取消。城市牌判定期间自动展示范围，结束后恢复视角。小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
+<h3>查看地图</h3>极简 2D、2.5D、3D 可随时切换，仅影响本机。极简模式下，地块色条和编号表示业主，填色段数表示等级，斜纹表示灰产。竖屏时棋盘自动转向，行进顺序不变。全图分六市，每市 12 格，金线分界。点城市铭牌查看范围，再点一次或点空白取消。城市牌判定期间自动展示范围，结束后恢复视角。小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
 <h3>过路费</h3>基础租金为现值的 40%。白产按 100% 加业主权力 × 0.5 个百分点，最高 150%。灰产按 100% 加（业主权力 − 来客权力）× 1.5 个百分点，最低 25%，最高 225%。最终四舍五入到万。服刑期间仍收租，灰产停业时保留免租待遇。点「租金」看自己的应付金额，点自家产业看其他玩家各自应付的金额，点对手产业看自己的过路费和收购价。
 <h3>先付租，再收购</h3>落在他人普通产业上，付清过路费或免租后均可选择收购。买方权力高于、等于、低于业主时，收购价分别为现值的 100%、110%、120%。原业主获得现值，超出部分交给系统。例如现值 500 万，低权买家支付 600 万，其中原业主得 500 万，系统收 100 万。收购后重置为一级，新业主重新选白产或灰产。当次不能再升级。可在收购时变卖普通产业筹资，放弃收购也不退回已卖资产。
 <h3>移动与收入</h3>步行或高铁经过、抵达个人旗帜时固定收入 800 万，再选 500 万或 40 权力，正好抵达不重复领收入格奖励。其他收入格按格内金额或权力二选一。高速免费再掷一枚骰子。直接传送不领奖。

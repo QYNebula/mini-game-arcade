@@ -1599,3 +1599,389 @@ dialog .line {
     visibility: hidden;
   }
 }
+
+/* Flat board. Both projections use the same tile buttons and overlays. */
+.flat-map,
+.flat-lot {
+  display: none;
+}
+.flat {
+  --paper: #fff;
+  --ink: #163832;
+  --muted: #58716b;
+  --pine: #116656;
+  --rule: #d4e0dc;
+  background: #f2f6f4;
+}
+.flat body {
+  background: none;
+}
+.flat header {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: none;
+  border-bottom-color: var(--rule);
+}
+.flat .brand,
+.flat h1 {
+  font-family: inherit;
+  letter-spacing: 0.04em;
+}
+.flat #seal path {
+  fill: var(--pine);
+}
+.flat .sub,
+.flat #music[aria-pressed="true"] {
+  color: var(--pine);
+  border-color: var(--rule);
+}
+.flat nav button:last-child {
+  border-color: var(--rule);
+}
+.flat
+  :is(
+    aside,
+    dialog,
+    .action,
+    .segment,
+    .soft,
+    .option,
+    .primary,
+    .bar,
+    .player,
+    .switch,
+    .scale,
+    #orbit,
+    .tools button,
+    .on,
+    .die,
+    #view
+  ) {
+  border-radius: 8px;
+  box-shadow: none;
+}
+.flat aside,
+.flat .action,
+.flat .player,
+.flat .seat select,
+.flat #join input,
+.flat .option,
+.flat .die {
+  background: white;
+  border: 1px solid var(--rule);
+}
+.flat :is(.segment, .soft, #round, .tag, .mini) {
+  background: #e3eeea;
+}
+.flat :is(.bar, .primary, .tools .selected, .on) {
+  background: var(--pine);
+  color: white;
+}
+.flat .setup-head {
+  background: #e3eeea;
+  color: var(--ink);
+}
+.flat .setup-head .dice {
+  display: none;
+}
+.flat :is(.note, .setup-head small, .event small) {
+  color: var(--muted);
+}
+.flat .player.turn {
+  border-color: var(--pine);
+  background: #def2e9;
+}
+.flat .option small {
+  color: var(--pine);
+}
+.flat .tools button:not(.selected),
+.flat :is(.switch, .scale, #orbit) {
+  background: white;
+}
+.flat :is(.switch, .scale, #orbit),
+.flat .tools > button {
+  outline: 1px solid var(--rule);
+}
+.flat #airspace .event {
+  border: 1px solid #b5ccc5;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #14382f1f;
+}
+.flat .action-strip {
+  border-radius: 6px;
+  background: var(--pine);
+}
+.flat #view {
+  background: #e2ece8;
+}
+.flat #board {
+  background: #c2d3cd;
+  border-radius: 0.25cqw;
+  box-shadow: none;
+}
+.flat :is(.scenery, .terminal, .estate, .grade, .lot .face) {
+  display: none;
+}
+.flat-map {
+  position: absolute;
+  inset: 6.66667% 4.34783%;
+  background: #f8fbf9;
+  pointer-events: none;
+}
+.flat .flat-map {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  color: #447567;
+}
+.flat-map svg {
+  width: 32cqw;
+  margin-bottom: 1.25cqw;
+}
+.flat-map strong {
+  letter-spacing: 0.45cqw;
+  font-size: 3.2cqw;
+  line-height: 1.35;
+}
+.flat-map span {
+  margin-top: 1.2cqw;
+  font-size: max(9px, 1.4cqw);
+  color: var(--muted);
+  letter-spacing: 0.12cqw;
+}
+.portrait-board .flat-map {
+  inset: auto;
+  top: 50%;
+  left: 50%;
+  width: 56.522%;
+  height: 140%;
+  transform: translate(-50%, -50%) rotate(var(--counter));
+}
+.flat .tile {
+  background: var(--tile, #fff);
+  box-shadow: none;
+  margin: 0.065cqw;
+  border: 0;
+  border-radius: 0.18cqw;
+  color: var(--fg, var(--ink));
+  outline: none;
+}
+.flat .tile.owned {
+  outline: 0.13cqw solid var(--stripe);
+  outline-offset: -0.1cqw;
+}
+.flat .flat-lot {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  transform: rotate(var(--counter));
+  font-size: 1.08cqw;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.flat-lot.grey {
+  background: repeating-linear-gradient(135deg, #eef1f2 0 0.26cqw, #d9e1e5 0.26cqw 0.36cqw);
+}
+.flat-lot b {
+  display: flex;
+  gap: 0.22cqw;
+  align-items: center;
+  justify-content: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--pine);
+}
+.flat-lot em {
+  font: 800 1.02cqw/1.22cqw sans-serif;
+  width: 1.22cqw;
+  border-radius: 0.18cqw;
+  color: white;
+  background: var(--stripe);
+}
+.flat-lot b span {
+  font-size: 0.9cqw;
+}
+.levels {
+  display: flex;
+  gap: max(1px, 0.12cqw);
+  height: 0.65cqw;
+  margin: 0 0.2cqw;
+}
+.levels i {
+  background: #d3dcd9;
+  flex: 1;
+  border-radius: 0.07cqw;
+}
+.levels .filled {
+  background: var(--stripe);
+}
+.tiny .flat-lot > span:not(.levels),
+.tiny .flat-lot b span {
+  display: none;
+}
+.tiny .flat-lot em {
+  font-size: 1.98cqw;
+  line-height: 2.25cqw;
+  width: 2.25cqw;
+}
+.tiny .levels {
+  height: 1cqw;
+}
+.tiny .flat-lot b {
+  font-size: 1.5cqw;
+}
+.flat :is(.face svg, .city-lines, .float) {
+  filter: none;
+}
+.flat .city-lines .focused {
+  stroke: var(--pine);
+}
+.flat #labels button {
+  background: #fff;
+  border: 1px solid #b9cec6;
+  box-shadow: none;
+  color: var(--ink);
+  font-family: inherit;
+}
+.flat #labels button::before {
+  border-radius: 50%;
+  transform: none;
+  box-shadow: none;
+}
+.flat #labels button[aria-pressed="true"] {
+  color: white;
+  background: var(--pine);
+}
+.flat .tile.active,
+.flat .tile:focus-visible {
+  outline: 0.26cqw solid #102d29;
+  outline-offset: 0;
+}
+.flat .tile.city-off,
+.flat .selling .tile:not(.sellable) {
+  opacity: 0.36;
+  filter: none;
+}
+.flat .selling .sellable,
+.flat .tile.card-site {
+  animation: none;
+  outline: 0.28cqw solid #b86800;
+  outline-offset: 0;
+}
+.flat .lot-label,
+.flat .marker,
+.flat .pin {
+  text-shadow: none;
+  box-shadow: none;
+}
+.flat .marker,
+.flat .pin {
+  background: var(--c);
+}
+.flat .pin.current {
+  animation: none;
+  box-shadow:
+    0 0 0 1px white,
+    0 0 0 3px #173c36;
+}
+.flat .pin::after {
+  display: none;
+}
+.flat .lot-label.sale {
+  background: #ffde88;
+  box-shadow: 0 0 0 1px #805418;
+}
+
+/* Leave the entire top edge of each lot available for its four level marks. */
+.flat .city-lines path:not(.divider) {
+  transform-origin: center;
+  transform: scale(0.993, 0.989);
+}
+.flat .city-lines .divider {
+  stroke: #b0853b;
+  stroke-linecap: butt;
+  stroke-width: 0.12;
+}
+.flat .tile .origin {
+  right: 0;
+  top: 0;
+}
+.portrait-board .tile .origin {
+  left: 0;
+  right: auto;
+}
+.flat .tile.income:has(.origin) .face svg {
+  width: 52%;
+}
+.flat .tile.income:has(.origin) .face {
+  align-items: flex-start;
+  padding-left: 0.24cqw;
+}
+.flat .tile.income:has(.origin) .face span {
+  align-self: center;
+}
+.flat .tiny .tile.income:has(.origin) .face svg {
+  height: 60%;
+}
+.flat .tiny .origin {
+  font-size: 1.38cqw;
+}
+.flat .lot-label.route-owner {
+  padding: 0 2px;
+  line-height: 1.07;
+  border: 1px solid #fff;
+}
+.flat .tiny .flat-lot.grey {
+  background: repeating-linear-gradient(135deg, #dce2e6 0 0.4cqw, #bcc9ce 0.4cqw 0.6cqw);
+}
+@media (max-width: 540px) and (orientation: portrait) {
+  .playing .tools {
+    display: grid;
+    grid-template-columns: auto repeat(4, 1fr);
+    gap: 4px;
+  }
+  .playing .tools #round {
+    grid-column: 1 / 3;
+    text-align: center;
+  }
+  .playing .tools .switch {
+    grid-column: 3 / -1;
+    margin: 0;
+  }
+  .playing .tools .switch button {
+    flex: 1;
+    white-space: nowrap;
+  }
+  .playing .tools #orbit {
+    grid-column: 1 / -1;
+    justify-self: center;
+    margin: 0;
+  }
+  .playing .tools #orbit button {
+    padding-inline: 14px;
+  }
+  .playing .tools .scale button {
+    min-width: 29px;
+  }
+}
+
+/* The full map reserves room below the track for this key. */
+.flat #view:has(#labels.compact):has(#rent-key:not([hidden])) .flat-map svg,
+.flat #view:has(#labels.compact) .flat-map span {
+  visibility: hidden;
+}
+.flat #rent-key {
+  font-size: 10px;
+  line-height: 1.75;
+  padding: 3px 6px;
+}
+.flat #rent-key b {
+  white-space: nowrap;
+}
+.flat .lot-label.price {
+  padding: 1px 2px;
+}

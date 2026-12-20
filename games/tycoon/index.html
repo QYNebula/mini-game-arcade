@@ -6,6 +6,11 @@
     <meta name="theme-color" content="#103d37" />
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%277%27 fill=%27%23103d37%27/%3E%3Cpath fill=%27%23ffd583%27 d=%27M4 13L16 5L28 13H4M7 15H10V23H7ZM14 15H18V23H14ZM22 15H25V23H22ZM4 25H28V27H4Z%27/%3E%3C/svg%3E" />
     <title>进步大亨 · 汉东环游记</title>
+    <script>
+      try {
+        document.documentElement.classList.toggle("flat", localStorage.getItem("tycoon-view") === "flat");
+      } catch {}
+    </script>
     <style>
       #launch {
         position: fixed;
@@ -20,6 +25,16 @@
           url(region.png) center/cover,
           #103d37;
         font: 16px system-ui;
+      }
+      .flat #launch {
+        background: #eff4f1;
+        color: #16493f;
+      }
+      .flat #launch progress {
+        accent-color: #16745d;
+      }
+      .flat #launch button {
+        color: #16745d;
       }
       #launch strong {
         display: block;
@@ -42,7 +57,7 @@
         display: none;
       }
     </style>
-    <link rel="preload" href="style.css?v=7" as="style" />
+    <link rel="preload" href="style.css?v=8" as="style" />
   </head>
   <body>
     <section id="launch">
@@ -70,7 +85,11 @@
         <div class="line tools">
           <h2 id="map-title"></h2>
           <span id="round"></span>
-          <div class="switch"><button id="mode2">2.5D</button><button id="mode3">3D</button></div>
+          <div class="switch" role="group" aria-label="棋盘画风">
+            <button id="modeFlat" data-view="flat">极简 2D</button>
+            <button id="mode2" data-view="2">2.5D</button>
+            <button id="mode3" data-view="3">3D</button>
+          </div>
           <div id="orbit" hidden>
             <button title="向左旋转">↶</button><button title="向右旋转">↷</button
             ><button title="俯视">俯</button><button title="平视">仰</button>
@@ -87,6 +106,16 @@
           <div id="board">
             <div class="scenery">
               <img id="region" src="region.png" alt="汉东省城市与交通图" draggable="false" />
+            </div>
+            <div class="flat-map" aria-hidden="true">
+              <svg viewBox="0 0 300 80" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+                <circle cx="193" cy="27" r="18" fill="#e7b86d" stroke="none"/>
+                <path d="M13 60h274M39 60V42h19v18m7 0V26l17-8v42m8 0V35h13v25m7 0V16h5V9h12v7h5v44m-11-51V2m-4 24v23m8-23v23m14 11V38h18v22"/>
+                <path d="M162 60h104m-93 0V34m58 26V34m-66 17h94m-100-5q10-1 14-9 29 27 58 0 10 12 28 11M60 68h60m18 0h90m-142 7h65m54 0h39"/>
+                <path d="M20 60V49m-6 3 6-14 6 14zm253 8V49m-6 3 6-14 6 14zM144 18q6 0 8 5 2-5 8-5"/>
+              </svg>
+              <strong>汉东环游记</strong>
+              <span>色条看归属 · 段数看等级</span>
             </div>
             <div id="track"></div>
           </div>
@@ -122,7 +151,7 @@
         const stylesheet = new Promise((resolve, reject) => {
           const link = document.createElement("link");
           link.rel = "stylesheet";
-          link.href = "style.css?v=7";
+          link.href = "style.css?v=8";
           link.onload = resolve;
           link.onerror = reject;
           document.head.append(link);
@@ -141,7 +170,7 @@
         let n = 0;
         const tasks = [
           loadScript,
-          import("./app.mjs?v=7"),
+          import("./app.mjs?v=8"),
           stylesheet,
           atlas.decode(),
           document.getElementById("region").decode(),
