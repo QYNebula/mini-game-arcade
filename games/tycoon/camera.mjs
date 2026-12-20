@@ -1,5 +1,5 @@
 import { timing } from "./timing.mjs?v=6";
-import { map, station, toll, fare } from "./rules.mjs?v=7";
+import { map, station, toll, stationDue } from "./rules.mjs?v=9";
 import { initModels, modelIndex } from "./buildings.mjs?v=6";
 import { colors, special } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
@@ -49,7 +49,7 @@ function setPins() {
   const d = clamp(size * 0.54, 13, 39);
   for (const { id, el, sale, text, price } of labels) {
     const point = center(id);
-    // Keep ticket badges in a separate row when adjacent streets are only a few pixels apart.
+    // Keep station badges in a separate row when adjacent streets are only a few pixels apart.
     if (price && station(id) && size < (flat ? 24 : 38)) {
       const axis = Math.abs(point[0]) === 11 ? 0 : 1;
       point[axis] -= Math.sign(point[axis]) * Math.max(1.25, 28 / size);
@@ -111,7 +111,7 @@ export function showRegions() {
 }
 function placeCities() {
   const labels = $("labels");
-  const compactFares = flat && !$("rent-key").hidden && size < 24;
+  const compactCharges = flat && !$("rent-key").hidden && size < 24;
   labels.style.fontSize = clamp(size * 0.4, 10, 19) + "px";
   labels.classList.toggle("compact", size * sy < 18);
   for (const b of labels.children) {
@@ -120,8 +120,8 @@ function placeCities() {
     // Bring corner-city plates away from the adjacent side and its traffic badges.
     if (axis === 1) at[0] *= 0.8;
     const inset = clamp(1.7 + 14 / size, 2.1, 3.6);
-    // Separate ticket prices from the plates along the edge, not towards the middle.
-    if (compactFares) {
+    // Separate station charges from the plates along the edge, not towards the middle.
+    if (compactCharges) {
       if (axis === 0) at[1] = Math.sign(at[1]) * 2.8;
       else at[0] *= 0.64;
     }
@@ -291,8 +291,8 @@ export function sync(s, preview, seller, offers, viewer) {
       else if (seller != null) continue;
       else if (price) {
         const own = a.owner === viewer.id;
-        const amount = travel ? fare(s, id, viewer) : toll(s, id, viewer).due;
-        text = own ? "自有" : travel ? "票" + amount : amount ? String(amount) : "免";
+        const amount = travel ? stationDue(s, id, viewer) : toll(s, id, viewer).due;
+        text = own ? "自有" : amount ? String(amount) : "免";
         tone = own
           ? "mine"
           : !amount

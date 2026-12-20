@@ -1,4 +1,4 @@
-import { cards } from "./cards.mjs?v=6";
+import { cards } from "./cards.mjs?v=9";
 export { cards };
 const deckEdition = 2;
 export const cardCode = (type, i) => (type === "good" ? "J" : "M") + String(i + 1).padStart(2, "0");
@@ -65,12 +65,16 @@ export const map = cities.flatMap((city, d) => {
 });
 export const profiles = ["稳健", "实业", "进取", "谋略"];
 export const station = (id) => ["rail", "air"].includes(map[id].kind);
-export const fare = (s, id, p) => (s.lots[id]?.owner === p.id ? 0 : map[id].kind === "rail" ? 150 : 250);
+export const stationRate = (id) => (map[id].kind === "rail" ? 150 : 250);
+export function stationDue(s, id, p) {
+  const owner = s.lots[id]?.owner;
+  return owner == null || owner === p.id || p.shield ? 0 : stationRate(id);
+}
 export const assetCost = (id, level = 1) => (map[id].price * [0, 100, 50, 80, 120][level]) / 100;
 export const value = (id, a) => (map[id].price * [0, 100, 150, 230, 350][a.level]) / 100;
 export const rent = (id, a) => (value(id, a) * 40) / 100;
 export const multiplier = (grey, owner, visitor) =>
-  grey ? Math.max(25, Math.min(225, 100 + (owner - visitor) * 1.5)) : Math.min(150, 100 + owner * 0.5);
+  grey ? Math.max(50, Math.min(225, 100 + (owner - visitor) * 0.6)) : Math.min(120, 100 + owner * 0.2);
 export function toll(s, id, visitor) {
   const a = s.lots[id],
     owner = s.players[a.owner];
@@ -118,7 +122,7 @@ function power(p, n) {
 }
 const job = (op, p, more = {}) => ({ op, who: p.id, ...more });
 const push = (s, ...tasks) => s.queue.unshift(...tasks);
-const land = (p) => job("land", p, { id: p.pos });
+const land = (p, source = "walk") => job("land", p, { id: p.pos, source });
 const charge = (p, sum, to = null) => job("charge", p, { sum, to });
 const ask = (s, op, p, more = {}) => (s.prompt = job(op, p, more));
 export function create(count, seed, humanSeats = [0]) {
@@ -185,14 +189,14 @@ export function crossesHome(p, from, distance) {
   const ahead = (p.home - from + 72) % 72 || 72;
   return distance >= ahead;
 }
-function move(s, p, dest, mode, trigger = true) {
+function move(s, p, dest, mode, source) {
   const from = p.pos;
   p.pos = dest % 72;
   p.jail = 0;
   s.fx = { kind: mode, who: p.id, from, to: p.pos };
   log(s, p.name + "抵达" + map[p.pos].name);
   const reward = (mode === "walk" || mode === "rail") && crossesHome(p, from, dest - from);
-  if (trigger && !(reward && p.pos === p.home)) push(s, land(p));
+  if (!(reward && p.pos === p.home)) push(s, land(p, source));
   if (reward) push(s, job("income", p, { id: p.home, bonus: true }));
 }
 function eliminate(s, p) {
@@ -270,7 +274,7 @@ export function nextTile(p, kind) {
 }
 
 // Facts are read at draw time. Movement and payment use the same queue as a normal turn.
-function cardContext(s, p, cityIds, sites) {
+function cardContext(s, p, cityIds, sites, type) {
   const players = alive(s),
     others = players.filter((x) => x !== p);
   const assets = holdings(s, p),
@@ -387,7 +391,7 @@ function cardContext(s, p, cityIds, sites) {
     },
     go(kind) {
       const mode = kind === "air" ? "air" : "transfer";
-      move(s, p, nextTile(p, kind).id, mode);
+      move(s, p, nextTile(p, kind).id, mode, type);
     },
     swap() {
       const b = richest();
@@ -396,7 +400,7 @@ function cardContext(s, p, cityIds, sites) {
       [p.pos, b.pos] = [b.pos, p.pos];
       p.jail = b.jail = 0;
       log(s, p.name + "与" + b.name + "交换位置");
-      push(s, land(p), land(b));
+      push(s, land(p, type), land(b, type));
     },
   };
 }
@@ -417,7 +421,7 @@ function resolveCard(s, p, type) {
   const before = s.players.map((x) => ({ ...x })),
     cityIds = [],
     sites = [];
-  effect(cardContext(s, p, cityIds, sites));
+  effect(cardContext(s, p, cityIds, sites, type));
   for (const x of s.players) {
     const old = before[x.id];
     if (x.power !== old.power) log(s, x.name + "权力 " + old.power + " → " + x.power);
@@ -435,7 +439,33 @@ function resolveCard(s, p, type) {
     .join("；");
   s.fx = { ...s.fx, card: name, code, detail, result, type, who: p.id, cityIds, sites };
 }
-function tile(s, p, t) {
+// Only a direct visit can offer purchase or departure. A ride ends at its destination.
+function visitStation(s, p, t, source) {
+  const lot = s.lots[t.id],
+    terminal = source === "ride";
+  if (!lot) {
+    if (!terminal) ask(s, "station", p, { id: t.id });
+    return;
+  }
+  if (lot.owner === p.id) {
+    if (!terminal) ask(s, t.kind, p, { id: t.id });
+    return;
+  }
+  const owner = s.players[lot.owner];
+  const free = source === "good";
+  const due = free ? 0 : stationDue(s, t.id, p);
+  if (!free && p.shield) p.shield = false;
+  const title = t.name + " · " + p.name + (due ? "应付 " + owner.name + " " + due + " 万" : "免租");
+  const detail =
+    (free ? "机会卡免除本次过路费" : !due ? "已使用一次免租待遇" : "抵达他人站点") +
+    (terminal ? "，本次行程结束" : due ? "，付清后可选择出发或停留" : "，可选择出发或停留");
+  log(s, title + "。" + detail);
+  s.fx = { kind: "rent", title, detail };
+  // Queued departure resumes after liquidation, and is skipped if this visitor goes bankrupt.
+  if (!terminal) push(s, job("depart", p, { id: t.id }));
+  if (due) push(s, { ...charge(p, due, owner.id), rent: true, id: t.id });
+}
+function tile(s, p, t, source) {
   if (p.pos !== t.id) return;
   if (++s.chain > 16) {
     log(s, "连锁达到上限，结束本回合");
@@ -454,7 +484,7 @@ function tile(s, p, t) {
     }
     case "rail":
     case "air":
-      ask(s, s.lots[t.id] ? t.kind : "station", p, { id: t.id });
+      visitStation(s, p, t, source);
       break;
     case "jail":
       p.jail = 2;
@@ -502,7 +532,10 @@ function execute(s, q, now) {
       move(s, p, p.pos + q.steps, "walk");
       break;
     case "land":
-      tile(s, p, map[q.id]);
+      tile(s, p, map[q.id], q.source);
+      break;
+    case "depart":
+      ask(s, map[q.id].kind, p, { id: q.id });
       break;
     case "income":
       if (q.bonus) {
@@ -550,14 +583,19 @@ export function choices(s) {
     case "station":
       return [make("station", "购买" + kinds[map[id].kind], map[id].price), make("skip", "不购买")];
     case "rail":
-      return [make("train", "前往" + nextTile(p, "rail").city, fare(s, id, p)), skip];
-    case "air":
-      return [
-        ...map
-          .filter((t) => t.kind === "air" && t.id !== id)
-          .map((t) => make("fly:" + t.id, "飞往" + t.city, fare(s, id, p))),
-        skip,
-      ];
+    case "air": {
+      // Older snapshots may contain an offer to travel from an unowned station.
+      if (!a) return [skip];
+      const ride = (t) => {
+        const due = stationDue(s, t.id, p);
+        const label =
+          (op === "rail" ? "前往" : "飞往") + t.city + (due ? " · 到站付 " + due + " 万" : " · 到站免费");
+        return make(op === "rail" ? "train" : "fly:" + t.id, label);
+      };
+      const destinations =
+        op === "rail" ? [nextTile(p, op)] : map.filter((t) => t.kind === "air" && t.id !== id);
+      return [...destinations.map(ride), skip];
+    }
     case "debt": {
       const list = saleLots(s).flatMap((t) => {
         const lot = s.lots[t.id];
@@ -684,21 +722,16 @@ function transition(s, key, now) {
       if (key === "station") {
         s.lots[q.id] = { owner: p.id, level: 1 };
         log(s, p.name + "花 " + c.cost + " 万买入" + map[q.id].name);
+        ask(s, map[q.id].kind, p, { id: q.id });
       }
-      ask(s, map[q.id].kind, p, { id: q.id });
       break;
     case "rail":
     case "air": {
       if (key === "skip") break;
-      const receiver = s.players[s.lots[q.id]?.owner];
-      if (receiver) receiver.cash += c.cost;
       const rail = q.op === "rail";
       const dest = rail ? nextTile(p, "rail").id : Number(key.slice(4));
-      move(s, p, dest + (rail && dest < p.pos ? 72 : 0), q.op, false);
-      s.fx.ticket = c.cost
-        ? c.cost + " 万" + (receiver ? "付给" + receiver.name : "付给系统")
-        : "自有站点免费";
-      log(s, p.name + "从" + map[q.id].name + "出发，" + s.fx.ticket);
+      log(s, p.name + "从" + map[q.id].name + "出发");
+      move(s, p, dest + (rail && dest < p.pos ? 72 : 0), q.op, "ride");
       break;
     }
   }

@@ -8,6 +8,7 @@ import {
   quote,
   rent,
   toll,
+  stationDue,
   multiplier,
   assetCost,
   proceeds,
@@ -63,21 +64,30 @@ test("交换后先让主动方选收入，再处理被动方抽卡", () => {
     [4000, 3800],
   );
 });
-test("高铁跨起点领一次，飞机跨起点不领，不连续乘车", () => {
-  const s = fixture();
+test("高铁先领个人起点再付目的地过路费，飞机跨起点不领", () => {
+  const s = fixture(),
+    p = s.players[0];
+  for (const id of [66, 60]) s.lots[id] = { owner: 0, level: 1 };
+  for (const id of [6, 12]) s.lots[id] = { owner: 1, level: 1 };
+  p.cash = 0;
   land(s, 66);
-  next(s, "skip");
   next(s, "train");
   next(s);
-  assert.equal(s.players[0].pos, 6);
+  assert.equal(s.prompt.op, "income");
   next(s, "cash");
-  assert.equal(s.players[0].cash, 4650);
-  assert.equal(s.queue.length, 0);
+  assert.equal(p.cash, 1300);
+  next(s);
+  next(s);
+  assert.equal(p.cash, 1150);
+  assert.equal(s.prompt, null);
   land(s, 60);
-  next(s, "skip");
   next(s, "fly:12");
-  assert.equal(s.players[0].cash, 4400);
+  next(s);
+  next(s);
+  assert.equal(p.cash, 900);
+  assert.equal(s.players[1].cash, 3900);
   assert.equal(s.queue.length, 0);
+  assert.equal(s.prompt, null);
 });
 test("刚好抵达起点只领一次，权力可超过 100", () => {
   const s = fixture();
@@ -155,9 +165,9 @@ test("白灰同价、升级按地价累进，不能换性质", () => {
   }
 });
 test("白产按绝对权力，灰产按差值，预览和扣款一致", () => {
-  assert.equal(multiplier(false, 15, 200), 107.5);
-  assert.equal(multiplier(false, 250, 10), 150);
-  assert.equal(multiplier(true, 5, 500), 25);
+  assert.equal(multiplier(false, 15, 200), 103);
+  assert.equal(multiplier(false, 250, 10), 120);
+  assert.equal(multiplier(true, 5, 500), 50);
   assert.equal(multiplier(true, 500, 0), 225);
   for (const grey of [false, true])
     for (const power of [10, 41, 300]) {
@@ -297,31 +307,153 @@ test("凑够后超时只扣款，主动筹款超时不再卖房", () => {
   assert.ok(s.lots[13]);
   assert.equal(s.prompt.op, "acquire");
 });
-test("站点购入后免费出行，其他玩家出发才付票款，不能收购", () => {
-  for (const [id, key, cost, price] of [
-    [6, "train", 600, 150],
-    [12, "fly:60", 800, 250],
+test("灰产相对权力的上下限各自独立，白产在100点封顶", () => {
+  for (const [diff, high, low] of [
+    [20, 112, 88],
+    [60, 136, 64],
+    [83, 149.8, 50.2],
+    [84, 150.4, 50],
+    [100, 160, 50],
+    [208, 224.8, 50],
+    [209, 225, 50],
+    [210, 225, 50],
   ]) {
+    assert.equal(multiplier(true, 40 + diff, 40), high);
+    assert.equal(multiplier(true, 40, 40 + diff), low);
+  }
+  assert.equal(multiplier(false, 99, 0), 119.8);
+  assert.equal(multiplier(false, 100, 300), 120);
+});
+for (const [id, dest, key, cost, fee, code] of [
+  [6, 18, "train", 600, 150, "J34"],
+  [12, 60, "fly:60", 800, 250, "J33"],
+]) {
+  test(map[id].name + "无主时不买不能用，买入即用，抵达无主站不再开放购买", () => {
     const s = fixture(),
-      [p, b] = s.players;
+      p = s.players[0];
+    land(s, id);
+    next(s, "skip");
+    assert.equal(step(s, key), false);
+    assert.equal(s.prompt, null);
+    assert.equal(p.cash, 3500);
     land(s, id);
     next(s, "station");
+    assert.equal(quote(s, id, s.players[1]), null);
     next(s, key);
+    next(s);
     assert.equal(p.cash, 3500 - cost);
-    b.power = 500;
-    assert.equal(quote(s, id, b), null);
-    b.pos = id;
-    s.queue = [{ op: "land", who: 1, id }];
-    next(s);
-    next(s, "skip");
-    assert.equal(b.cash, 3500);
-    s.queue = [{ op: "land", who: 1, id }];
-    next(s);
-    next(s, key);
-    assert.equal(b.cash, 3500 - price);
-    assert.equal(p.cash, 3500 - cost + price);
+    assert.equal(p.pos, dest);
+    assert.equal(s.prompt, null);
     assert.equal(s.queue.length, 0);
-  }
+    assert.equal(step(s, "station"), false);
+    assert.equal(s.lots[dest], undefined);
+  });
+  test(map[id].name + "停留也付费，出发不重复扣，目的地另收一次，不可连乘", () => {
+    const s = fixture(),
+      [p, b, c] = s.players;
+    s.lots[id] = { owner: 1, level: 1 };
+    s.lots[dest] = { owner: 2, level: 1 };
+    p.power = 999;
+    for (const k of ["skip", key]) {
+      land(s, id);
+      assert.equal(step(s, k), false);
+      next(s);
+      next(s);
+      const cash = p.cash;
+      assert.equal(choices(s).find((x) => x.key === key).cost, 0);
+      assert.match(choices(s).find((x) => x.key === key).label, new RegExp("到站付 " + fee));
+      next(s, k);
+      assert.equal(p.cash, cash);
+    }
+    next(s);
+    next(s);
+    assert.deepEqual([p.cash, b.cash, c.cash], [3500 - 3 * fee, 3500 + 2 * fee, 3500 + fee]);
+    assert.equal(s.prompt, null);
+    assert.equal(s.queue.length, 0);
+  });
+  test(map[id].name + "机会卡抵达不消耗免租，下一站消耗一次，正常落地再收费", () => {
+    const s = fixture(),
+      p = s.players[0];
+    s.lots[id] = { owner: 1, level: 1 };
+    s.lots[dest] = { owner: 1, level: 1 };
+    p.shield = true;
+    drawCard(s, code);
+    next(s);
+    assert.equal(p.shield, true);
+    next(s);
+    assert.equal(stationDue(s, dest, p), 0);
+    next(s, key);
+    next(s);
+    assert.equal(p.shield, false);
+    assert.equal(p.cash, 3500);
+    assert.equal(stationDue(s, dest, p), fee);
+    land(s, id);
+    next(s);
+    assert.equal(p.cash, 3500 - fee);
+  });
+  test(map[id].name + "机会卡不赠送无主站使用权，自有站保留免租，命运到站正常收费", () => {
+    const s = fixture(),
+      p = s.players[0];
+    drawCard(s, code);
+    next(s);
+    assert.equal(s.prompt.op, "station");
+    next(s, "skip");
+    assert.equal(s.prompt, null);
+    s.lots[id] = { owner: 0, level: 1 };
+    p.shield = true;
+    land(s, id);
+    next(s, "skip");
+    assert.equal(p.shield, true);
+    p.shield = false;
+    s.lots[id].owner = 1;
+    s.queue = [{ op: "land", who: 0, id, source: "fate" }];
+    next(s);
+    next(s);
+    assert.equal(p.cash, 3500 - fee);
+  });
+}
+test("交换到他人站点免费，抽卡人决定停留后再判另一位", () => {
+  const s = fixture(2);
+  s.lots[6] = { owner: 1, level: 1 };
+  s.players[1].pos = 6;
+  drawCard(s, "J43");
+  next(s);
+  next(s);
+  assert.equal(s.prompt.op, "rail");
+  assert.equal(s.players[0].cash, 3500);
+  next(s, "skip");
+  assert.equal(s.queue[0].who, 1);
+});
+test("交通清算中断续玩只扣一次，付清才可出发，破产后跳过出发", () => {
+  const s = fixture();
+  s.players[0].cash = 0;
+  s.lots[6] = { owner: 1, level: 1 };
+  s.lots[12] = { owner: 0, level: 1 };
+  land(s, 6);
+  next(s);
+  assert.equal(s.prompt.op, "debt");
+  const copy = JSON.parse(JSON.stringify(s));
+  next(copy, "sell:12");
+  next(copy, "confirm");
+  next(copy);
+  assert.equal(copy.prompt.op, "rail");
+  assert.equal(copy.players[0].cash, 250);
+  assert.equal(copy.players[1].cash, 3650);
+  next(s, "quit");
+  next(s);
+  assert.equal(s.players[0].out, true);
+  assert.equal(s.prompt, null);
+});
+test("电脑权衡沿线风险和到站过路费，避免因乘车被迫变卖", () => {
+  const s = fixture();
+  s.players[0].cash = 100;
+  s.lots[6] = { owner: 0, level: 1 };
+  s.lots[18] = { owner: 1, level: 1 };
+  for (const id of [11, 13, 17]) s.lots[id] = { owner: 1, level: 4, grey: false };
+  land(s, 6);
+  assert.equal(decide(s), "skip");
+  s.players[0].cash = 1200;
+  assert.equal(decide(s), "train");
 });
 test("长局可在任一步保存续玩，随机结果一致，出局玩家不持有产业", () => {
   for (const n of [2, 3, 4]) {

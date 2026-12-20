@@ -1,7 +1,7 @@
 import "../../js/room-client.js";
 import "../gomoku/online-config.js";
 import { marker, die } from "./art.mjs?v=2";
-import { profiles } from "./rules.mjs?v=7";
+import { profiles } from "./rules.mjs?v=9";
 
 const endpoint = globalThis.arcadeRoomEndpoint,
   client = globalThis.arcadeRooms;

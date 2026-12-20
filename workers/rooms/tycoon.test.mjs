@@ -247,3 +247,26 @@ test("room broadcasts one city and affected streets to both seats without exposi
     assert.ok(!("decks" in m.state));
   }
 });
+
+test("机场抵达按服务端站点归属收费，双方同步，不可重复提交或继续出发", () => {
+  const { room, online, send } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state;
+  s.order = [0, 1];
+  s.players[0].pos = 12;
+  s.lots[12] = { owner: 0, level: 1 };
+  s.lots[60] = { owner: 1, level: 1 };
+  s.prompt = { op: "air", who: 0, id: 12 };
+  const action = { type: "play", revision: s.revision, key: "fly:60", cost: 0, source: "good" };
+  assert.equal(send(0, action), null);
+  assert.ok(send(0, action));
+  for (const seat of ["0", "1"]) {
+    const v = view(room, seat, online).match.state;
+    assert.deepEqual(
+      v.players.map((p) => p.cash),
+      [3250, 3750],
+    );
+    assert.equal(v.players[0].pos, 60);
+    assert.deepEqual(v.prompt, { op: "roll", who: 1 });
+  }
+});

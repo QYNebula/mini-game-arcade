@@ -1,5 +1,7 @@
 import {
   nextTile,
+  station,
+  stationDue,
   crossesHome,
   map,
   choices,
@@ -8,7 +10,7 @@ import {
   toll,
   multiplier,
   proceeds,
-} from "./rules.mjs?v=7";
+} from "./rules.mjs?v=9";
 
 export function decide(s) {
   const { who, op, id, funding } = s.prompt,
@@ -64,12 +66,13 @@ export function decide(s) {
       return affordable("station", reserve * 1.35) ? "station" : "skip";
     case "air":
     case "rail": {
-      const risk = (pos) => {
-        if (p.shield) return 0;
+      const risk = (pos, shield) => {
+        if (shield) return 0;
         let total = 0;
         for (let d = 2; d <= 12; d++) {
           const i = (pos + d) % 72;
-          if (s.lots[i] && map[i].kind === "lot") total += (6 - Math.abs(7 - d)) * toll(s, i, p).due;
+          if (s.lots[i])
+            total += (6 - Math.abs(7 - d)) * (station(i) ? stationDue(s, i, p) : toll(s, i, p).due);
         }
         return total / 36;
       };
@@ -78,7 +81,10 @@ export function decide(s) {
       const ride = find(k);
       if (!ride) return "skip";
       const reward = op === "rail" && crossesHome(p, p.pos, (dest - p.pos + 72) % 72);
-      return reward || risk(p.pos) > risk(dest) + ride.cost ? k : "skip";
+      const due = stationDue(s, dest, p);
+      const keepShield = p.shield && (!s.lots[dest] || s.lots[dest].owner === p.id);
+      if (!reward && due > p.cash) return "skip";
+      return reward || risk(p.pos, p.shield) > risk(dest, keepShield) + due ? k : "skip";
     }
   }
 }

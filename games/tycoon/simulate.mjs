@@ -18,7 +18,7 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
     traffic = { rail: { bought: 0, recovered: 0, revenue: 0 }, air: { bought: 0, recovered: 0, revenue: 0 } };
   for (let i = 0; i < games; i++) {
     const s = create(count, i * 7919 + 438, []);
-    const tickets = {};
+    const receipts = {};
     let leader,
       lastRound = 0;
     while (s.winner === null && s.round <= limit) {
@@ -50,6 +50,9 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
         actor = s.players[job?.who];
       const before = q?.op === "debt" ? Object.keys(s.lots).length : 0,
         wasOut = actor?.out;
+      const transit = (rent || q?.op === "debt") && job.id != null && station(job.id);
+      const recipient = transit && s.players[job.to];
+      const balance = recipient?.cash;
       if (!step(s, k, 0)) throw Error(JSON.stringify(q));
       if (rent) {
         rents++;
@@ -62,15 +65,15 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
       }
       if (k === "station") {
         traffic[map[q.id].kind].bought++;
-        tickets[q.id] = 0;
+        receipts[q.id] = 0;
       }
-      if (s.fx?.ticket && s.lots[q.id] && s.lots[q.id].owner !== q.who) {
-        const x = traffic[q.op],
-          cost = map[q.id].price;
-        const fee = q.op === "rail" ? 150 : 250;
+      if (recipient && recipient.cash > balance) {
+        const x = traffic[map[job.id].kind],
+          cost = map[job.id].price;
+        const fee = recipient.cash - balance;
         x.revenue += fee;
-        tickets[q.id] += fee;
-        if (tickets[q.id] >= cost && tickets[q.id] - fee < cost) x.recovered++;
+        receipts[job.id] += fee;
+        if (receipts[job.id] >= cost && receipts[job.id] - fee < cost) x.recovered++;
       }
     }
     if (s.winner !== null) {
