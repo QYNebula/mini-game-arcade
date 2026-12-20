@@ -1,14 +1,14 @@
 // Same timeline for local playback, room bots and the start of a debt decision.
 export const timing = {
-  card: 5000,
-  result: 3000,
-  roll: 1500,
-  walk: 300,
-  travel: 3000,
-  rent: 2500,
-  build: 1500,
-  bankrupt: 4000,
-  notice: 1800,
+  card: 2500,
+  result: 1500,
+  roll: 800,
+  walk: 150,
+  travel: 1800,
+  rent: 1500,
+  build: 800,
+  bankrupt: 2500,
+  notice: 1200,
 };
 export function duration(fx) {
   const intro = fx.card ? timing.card + timing.result : 0;

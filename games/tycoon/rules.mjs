@@ -19,11 +19,11 @@ const streets = [
   "科技园 新城 创业街 体育馆 春和里 中央路 会展城",
   "金穗村 稻香里 清河镇 茶山 桃源路 梨园 望江村",
 ];
-// Odd indices stay buildable across map versions, so old deeds remain valid.
+// Odd indices are ordinary properties. Even indices are destinations and events.
 const spaces = {
   income: [0, 4, 10, 14, 24, 28, 36, 40, 48, 50, 58, 64],
-  good: [2, 16, 26, 34, 38, 52, 54, 62],
-  fate: [8, 20, 32, 44, 56, 68],
+  good: [2, 16, 20, 26, 34, 38, 52, 54, 56, 62],
+  fate: [8, 32, 44, 68],
   rail: [6, 18, 42, 66],
   air: [12, 60],
   road: [30],
@@ -32,6 +32,16 @@ const spaces = {
 export function homes(count) {
   return { 2: [0, 36], 3: [0, 24, 48], 4: [0, 14, 36, 50] }[count];
 }
+// Pairs of opposite districts have the same total investment cost.
+const prices = [
+  [200, 500, 100, 1000, 200, 300],
+  [300, 200, 800, 100, 500, 300],
+  [200, 500, 100, 800, 300, 500],
+  [200, 500, 100, 1000, 200, 300],
+  [300, 200, 800, 100, 500, 300],
+  [200, 500, 100, 800, 300, 500],
+];
+export const version = 3;
 export const map = cities.flatMap((city, d) => {
   const row = Array.from(
     { length: 12 },
@@ -44,44 +54,35 @@ export const map = cities.flatMap((city, d) => {
     d,
     kind,
     name: kind === "lot" ? names.shift() : city + kinds[kind],
-    cash: [100, 150, 200][(d + Math.floor(j / 2)) % 3],
-    price: [300, 500, 400, 300, 400, 300][d],
+    cash: kind !== "income" ? 0 : [300, 500, 800][spaces.income.indexOf(d * 12 + j) % 3],
+    points: kind !== "income" ? 0 : [20, 30, 40][spaces.income.indexOf(d * 12 + j) % 3],
+    price: kind === "lot" ? prices[d][Math.floor(j / 2)] : kind === "rail" ? 600 : kind === "air" ? 800 : 0,
   }));
 });
 export const profiles = ["稳健", "实业", "进取", "谋略"];
-export const rank = (power) =>
-  ["科员", "副科长", "科长", "副处长", "处长", "副厅长", "厅长", "副省长", "省长", "省委书记"][
-    Math.min(9, Math.floor(power / 10))
-  ];
-export const assetCost = (id, grey) => map[id].price * (grey ? 0.6 : 1);
-export const value = (id, a) => assetCost(id, a.grey) * a.level;
-export const limits = [10, 25, 40, 60];
-export const protection = (power) => limits.filter((n) => power >= n).length;
-export const rent = (id, a) =>
-  a.level
-    ? Math.round(map[id].price * (a.grey ? [0.65, 1.35, 2.1, 3] : [0.5, 1.1, 1.75, 2.5])[a.level - 1])
-    : 0;
-// Protection changes income only. Title, sale value and buyout use the physical level.
-export function operation(s, id) {
-  const a = s.lots[id];
-  const frozen = a.grey && s.tick < s.freeze;
-  const level = !a.grey ? a.level : frozen ? 0 : Math.min(a.level, protection(s.players[a.owner].power));
-  const status = frozen ? "巡视停业" : !level ? "停业" : level < a.level ? "降至" + level + "级" : "";
-  return { level, status, base: rent(id, { ...a, level }) };
-}
+export const station = (id) => ["rail", "air"].includes(map[id].kind);
+export const fare = (s, id, p) => (s.lots[id]?.owner === p.id ? 0 : map[id].kind === "rail" ? 150 : 250);
+export const assetCost = (id, level = 1) => (map[id].price * [0, 100, 50, 80, 120][level]) / 100;
+export const value = (id, a) => (map[id].price * [0, 100, 150, 230, 350][a.level]) / 100;
+export const rent = (id, a) => (value(id, a) * 40) / 100;
+export const multiplier = (grey, owner, visitor) =>
+  grey ? Math.max(25, Math.min(225, 100 + (owner - visitor) * 1.5)) : Math.min(150, 100 + owner * 0.5);
 export function toll(s, id, visitor) {
   const a = s.lots[id],
-    op = operation(s, id);
-  const diff = visitor.power - s.players[a.owner].power;
-  const pct = !a.grey ? 100 : diff >= 40 ? 0 : diff >= 20 ? 50 : diff <= -20 ? 120 : 100;
-  return { ...op, pct, sum: Math.round((op.base * pct) / 100) };
+    owner = s.players[a.owner];
+  const base = rent(id, a),
+    pct = multiplier(a.grey, owner.power, visitor.power);
+  const frozen = a.grey && s.tick < s.freeze;
+  const sum = frozen || owner.id === visitor.id ? 0 : Math.round((base * pct) / 100);
+  return { base, pct, sum, frozen, due: visitor.shield ? 0 : sum };
 }
-export function quote(id, a, diff) {
-  const i = diff <= -20 ? 0 : diff < 0 ? 1 : diff === 0 ? 2 : diff < 20 ? 3 : 4;
-  const pct = (a.grey ? [200, 150, 120, 100, 60] : [0, 200, 180, 150, 130])[i];
-  return { cost: Math.ceil((value(id, a) * pct) / 100), pct };
+export function quote(s, id, p) {
+  const a = s.lots[id];
+  return a && !station(id) && p.power > s.players[a.owner].power ? value(id, a) : null;
 }
-export const owned = (s, p) => map.filter((t) => s.lots[t.id]?.owner === p.id);
+export const holdings = (s, p) => map.filter((t) => s.lots[t.id]?.owner === p.id);
+// The legacy deck only ever upgrades, taxes or transfers ordinary properties.
+export const owned = (s, p) => holdings(s, p).filter((t) => t.kind === "lot");
 const alive = (s) => s.players.filter((p) => !p.out);
 function rand(s, n) {
   s.seed = (Math.imul(1664525, s.seed) + 1013904223) >>> 0;
@@ -100,7 +101,7 @@ function log(s, text) {
   if (s.log.length > 80) s.log.shift();
 }
 function power(p, n) {
-  p.power = Math.min(100, Math.max(0, p.power + n));
+  p.power = Math.max(0, p.power + n);
 }
 const job = (op, p, more = {}) => ({ op, who: p.id, ...more });
 const push = (s, ...tasks) => s.queue.unshift(...tasks);
@@ -117,7 +118,7 @@ export function create(count, seed, humanSeats = [0]) {
         : "玩家" + (id + 1)
       : ["程远", "林小满", "周明川", "乔安"][id],
     human: humanSeats.includes(id),
-    cash: 1500,
+    cash: 3500,
     power: 0,
     pos: homes(count)[id],
     home: homes(count)[id],
@@ -126,7 +127,7 @@ export function create(count, seed, humanSeats = [0]) {
     out: false,
   }));
   const s = {
-    version: 2,
+    version,
     players,
     seed,
     order: [],
@@ -182,7 +183,7 @@ function move(s, p, dest, mode, trigger = true) {
 }
 function eliminate(s, p) {
   p.out = true;
-  for (const t of owned(s, p)) delete s.lots[t.id];
+  for (const t of holdings(s, p)) delete s.lots[t.id];
   log(s, p.name + "出局，名下地块重新开放");
   if (alive(s).length === 1) {
     s.winner = alive(s)[0].id;
@@ -191,10 +192,19 @@ function eliminate(s, p) {
     log(s, s.players[s.winner].name + "成为最后的大亨！");
   }
 }
-const proceeds = (s, id) => value(id, s.lots[id]) / 2;
+export function proceeds(s, id, cut = false) {
+  const a = s.lots[id];
+  return (cut ? assetCost(id, a.level) : value(id, a)) / 2;
+}
+export function saleLots(s) {
+  const q = s.prompt;
+  if (q?.op !== "debt") return [];
+  const p = s.players[q.who];
+  return p.cash < q.sum ? holdings(s, p) : owned(s, p);
+}
 function settle(s, p, q, now, concede = false) {
-  if (!concede && p.cash < q.sum && owned(s, p).length) {
-    ask(s, "debt", p, { sum: q.sum, to: q.to, until: q.until ?? now + 60000 });
+  if (!concede && p.cash < q.sum && holdings(s, p).length) {
+    ask(s, "debt", p, { sum: q.sum, to: q.to, id: q.id, until: q.until ?? now + 60000 });
     return;
   }
   const paid = Math.min(q.sum, p.cash);
@@ -204,39 +214,41 @@ function settle(s, p, q, now, concede = false) {
   log(s, p.name + "支付 " + paid + " 万" + (recipient ? " 给" + recipient.name : ""));
   if (paid < q.sum || concede) eliminate(s, p);
 }
-function sell(s, p, id, levels) {
-  const a = s.lots[id];
-  const amount = (assetCost(id, a.grey) * levels) / 2;
+function sell(s, p, id, cut) {
+  const a = s.lots[id],
+    amount = proceeds(s, id, cut);
   p.cash += amount;
-  a.level -= levels;
-  if (!a.level) delete s.lots[id];
+  if (cut) a.level--;
+  else delete s.lots[id];
   log(
     s,
-    p.name +
-      "变卖" +
-      map[id].name +
-      (a.level ? "至 " + a.level + " 级" : "整块") +
-      "，回收 " +
-      amount +
-      " 万",
+    p.name + "变卖" + map[id].name + (cut ? "至 " + a.level + " 级" : "整块") + "，回收 " + amount + " 万",
   );
 }
 function debt(s, p, q, key, now) {
   if (key.includes(":")) {
     const [action, id] = key.split(":");
-    sell(s, p, Number(id), action === "cut" ? 1 : s.lots[id].level);
-  } else {
-    const sorted = owned(s, p).sort((a, b) => proceeds(s, a.id) - proceeds(s, b.id));
+    sell(s, p, +id, action === "cut");
+    // Manual sales never pay early, even after crossing the amount owed.
+    if (p.cash >= q.sum || holdings(s, p).length) {
+      s.prompt = q;
+      return;
+    }
+  } else if (key === "auto" || key === "quit") {
+    const sorted = holdings(s, p).sort((a, b) => proceeds(s, a.id) - proceeds(s, b.id));
     for (const t of sorted) {
       if (p.cash >= q.sum) break;
       const a = s.lots[t.id];
-      sell(s, p, t.id, Math.min(a.level, Math.ceil(((q.sum - p.cash) * 2) / assetCost(t.id, a.grey))));
+      while (a.level > 1 && p.cash < q.sum) sell(s, p, t.id, true);
+      if (p.cash < q.sum) sell(s, p, t.id, false);
     }
   }
-  settle(s, p, q, now, key === "quit");
+  if (q.funding) {
+    ask(s, "acquire", p, { id: q.id, raised: true });
+    log(s, p.name + "结束筹款，现金 " + p.cash + " 万");
+  } else settle(s, p, q, now, key === "quit");
 }
 const whiteCount = (s, p) => owned(s, p).filter((t) => !s.lots[t.id].grey).length;
-const canBuild = (a, p) => a.level < 4 && (!a.grey || p.power >= limits[a.level]);
 export const cards = {
   good: [
     [
@@ -257,30 +269,16 @@ export const cards = {
     ],
     [
       "领导批示",
-      "随机一处符合权力要求的未满级资产免费升级。",
+      "随机一处未满级普通产业免费升级。",
       (s, p) => {
         const t = pick(
           s,
-          owned(s, p).filter((t) => canBuild(s.lots[t.id], p)),
+          owned(s, p).filter((t) => s.lots[t.id].level < 4),
         );
         if (t) {
           s.lots[t.id].level++;
           log(s, t.name + "免费升至 " + s.lots[t.id].level + " 级");
-        } else log(s, "没有未满级且符合权力要求的产业");
-      },
-    ],
-    [
-      "成功洗白",
-      "随机一处灰产变为同级白产。",
-      (s, p) => {
-        const t = pick(
-          s,
-          owned(s, p).filter((t) => s.lots[t.id].grey),
-        );
-        if (t) {
-          s.lots[t.id].grey = false;
-          log(s, t.name + "转为白产");
-        } else log(s, "没有灰产可转换");
+        } else log(s, "没有未满级普通产业");
       },
     ],
     ["打个招呼", "下次应付的过路费全免，不叠加。", (_, p) => (p.shield = true)],
@@ -311,14 +309,7 @@ export const cards = {
       (s) => {
         const target = extreme(s, alive(s), (p) => whiteCount(s, p));
         if (whiteCount(s, target)) {
-          log(
-            s,
-            target.name +
-              "有 " +
-              whiteCount(s, target) +
-              " 处白产" +
-              (target.power === 100 ? "，权力已满" : ""),
-          );
+          log(s, target.name + "有 " + whiteCount(s, target) + " 处白产");
           power(target, 15);
         } else log(s, "无人持有白产，考察取消");
       },
@@ -385,7 +376,6 @@ export const cards = {
       "权力最低者获得 20 点权力。",
       (s) => {
         const p = extreme(s, alive(s), (x) => -x.power);
-        if (p.power === 100) log(s, "所有人的权力已满");
         power(p, 20);
       },
     ],
@@ -419,28 +409,6 @@ export const cards = {
     ],
     ["审计追缴", "支付审计罚款 120 万。", (s, p) => push(s, charge(p, 120))],
     [
-      "专项整治",
-      "所有权力不足的灰产永久降一级，一级地块收回。",
-      (s) => {
-        for (const p of alive(s)) {
-          const affected = owned(s, p).filter(
-            (t) => s.lots[t.id].grey && s.lots[t.id].level > protection(p.power),
-          );
-          let removed = 0;
-          for (const t of affected) {
-            const a = s.lots[t.id];
-            a.level--;
-            if (!a.level) {
-              delete s.lots[t.id];
-              removed++;
-            }
-          }
-          if (affected.length)
-            log(s, p.name + "的 " + affected.length + " 处灰产受整治，其中收回 " + removed + " 处");
-        }
-      },
-    ],
-    [
       "政商勾结",
       "其他持灰产的玩家各付 80 万给权力最高者。",
       (s) => {
@@ -472,29 +440,13 @@ function contrast(s, fn) {
   else fn(lo, hi);
 }
 export function worth(s, p) {
-  return owned(s, p).reduce((n, t) => n + value(t.id, s.lots[t.id]), p.cash);
+  return holdings(s, p).reduce((n, t) => n + value(t.id, s.lots[t.id]), p.cash);
 }
 export function nextTile(p, kind) {
   return [...map.slice(p.pos + 1), ...map.slice(0, p.pos)].find((t) => t.kind === kind);
 }
 function powerChange(s, p, before) {
-  const affected = owned(s, p).filter((t) => {
-    const a = s.lots[t.id];
-    return a.grey && Math.min(a.level, protection(before)) !== Math.min(a.level, protection(p.power));
-  }).length;
-  return (
-    p.name +
-    "权力 " +
-    before +
-    "（" +
-    rank(before) +
-    "）→ " +
-    p.power +
-    "（" +
-    rank(p.power) +
-    "）" +
-    (affected ? "，" + affected + " 处灰产" + (before > p.power ? "保障下降" : "恢复保障") : "")
-  );
+  return p.name + "权力 " + before + " → " + p.power;
 }
 function resolveCard(s, p, type) {
   const deck = s.decks[type];
@@ -523,10 +475,8 @@ function resolveCard(s, p, type) {
   if (s.log.at(-1) === entry) {
     const reason = {
       灰产稽查: "场上没有灰产",
-      专项整治: "没有保障不足的灰产",
       政商勾结: "其他玩家没有灰产",
       打个招呼: "已有免租待遇，不叠加",
-      年度表彰: "权力已满",
     };
     log(s, reason[name] ?? "没有符合条件的目标");
   }
@@ -555,7 +505,7 @@ function tile(s, p, t) {
     }
     case "rail":
     case "air":
-      ask(s, t.kind, p);
+      ask(s, s.lots[t.id] ? t.kind : "station", p, { id: t.id });
       break;
     case "jail":
       p.jail = 2;
@@ -573,29 +523,27 @@ function tile(s, p, t) {
         if (a.level < 4) ask(s, "upgrade", p, { id: t.id });
         else log(s, t.name + "已满级");
       } else {
-        push(s, job("acquire", p, { id: t.id }));
         const owner = s.players[a.owner],
-          { status, base, pct, sum } = toll(s, t.id, p);
+          { frozen, base, pct, sum, due } = toll(s, t.id, p);
         const shield = sum > 0 && p.shield;
         if (shield) p.shield = false;
-        const due = shield ? 0 : sum;
+        if (quote(s, t.id, p) != null) push(s, job("acquire", p, { id: t.id }));
         const detail =
-          (a.grey
-            ? "灰产 " +
-              a.level +
-              " 级" +
-              (status ? " · " + status : "") +
-              "，来客权力 " +
-              p.power +
-              " / 业主 " +
-              owner.power
-            : "白产 " + a.level + " 级，按固定租金") +
-          "，" +
+          (a.grey ? "灰产" : "白产") +
+          a.level +
+          " 级 · 业主 " +
+          owner.name +
+          " 权力 " +
+          owner.power +
+          (a.grey ? "，来客 " + p.power + "，差 " + (owner.power - p.power) : "") +
+          "。" +
           base +
           " 万 × " +
           pct +
-          "%" +
-          (shield ? "，使用免租待遇" : "");
+          "% = " +
+          Math.round((base * pct) / 100) +
+          " 万" +
+          (frozen ? "，巡视停业免租" : shield ? "，使用免租待遇" : "");
         const title =
           t.name +
           " · " +
@@ -603,7 +551,7 @@ function tile(s, p, t) {
           (due ? (p.cash >= due ? "支付 " : "应付 ") + owner.name + " " + due + " 万" : "免租");
         log(s, title + "。" + detail);
         s.fx = { kind: "rent", title, detail };
-        if (due) push(s, { ...charge(p, due, a.owner), rent: true });
+        if (due) push(s, { ...charge(p, due, a.owner), rent: true, id: t.id });
       }
     }
   }
@@ -619,6 +567,12 @@ function execute(s, q, now) {
       tile(s, p, map[q.id]);
       break;
     case "income":
+      if (q.bonus) {
+        p.cash += 800;
+        log(s, p.name + "经过个人起点，固定到账 800 万");
+      }
+      s.prompt = q;
+      break;
     case "acquire":
       s.prompt = q;
       break;
@@ -632,54 +586,54 @@ export function choices(s) {
   const { op, who, id, sum } = s.prompt,
     p = s.players[who],
     a = s.lots[id];
-  const make = (key, label, cost = 0, pts = 0) => ({
-    key,
-    label,
-    cost,
-    pts,
-    disabled: cost > p.cash || pts > p.power,
-  });
+  const make = (key, label, cost = 0) => ({ key, label, cost, disabled: cost > p.cash });
   const skip = make("skip", "放弃");
-  const build = (key, label, grey) => make(key, label, assetCost(id, grey), grey ? limits[a?.level ?? 0] : 0);
   switch (op) {
     case "roll":
       return [make("roll", "掷骰子")];
     case "income":
       return [
-        make("cash", "领取 " + (s.prompt.bonus ? 300 : map[id].cash) + " 万"),
-        make("power", "增加 " + (s.prompt.bonus ? 300 : map[id].cash) / 10 + " 权力"),
+        make("cash", "领取 " + (s.prompt.bonus ? 500 : map[id].cash) + " 万"),
+        make("power", "增加 " + (s.prompt.bonus ? 40 : map[id].points) + " 权力"),
       ];
     case "buy":
-      return [build("white", "购买白产", false), build("grey", "购买灰产", true), skip];
+      return [make("white", "购买白产", map[id].price), make("grey", "购买灰产", map[id].price), skip];
     case "upgrade":
-      return [build("up", "升级至 " + (a.level + 1) + " 级", a.grey), skip];
+      return [make("up", "升级至 " + (a.level + 1) + " 级", assetCost(id, a.level + 1)), skip];
     case "acquire": {
-      const { cost, pct } = quote(id, a, p.power - s.players[a.owner].power);
-      return pct ? [make("take", "强制收购 · " + pct + "%", cost), skip] : [make("skip", "权力不足，继续")];
+      const cost = quote(s, id, p);
+      if (cost == null) return [skip];
+      const options = [make("takeWhite", "收购为一级白产", cost), make("takeGrey", "收购为一级灰产", cost)];
+      if (!s.prompt.raised && owned(s, p).length) options.push(make("fund", "变卖普通产业筹款"));
+      return [...options, skip];
     }
     case "bail":
       return [make("pay", "支付保释金", 100), make("skip", "服刑一回合")];
+    case "station":
+      return [make("station", "购买" + kinds[map[id].kind], map[id].price), make("skip", "不购买")];
     case "rail":
-      return [make("train", "前往" + nextTile(p, "rail").city, 30), skip];
+      return [make("train", "前往" + nextTile(p, "rail").city, fare(s, id, p)), skip];
     case "air":
       return [
         ...map
-          .filter((t) => t.kind === "air" && t.id !== p.pos)
-          .map((t) => make("fly:" + t.id, "飞往" + t.city, 80)),
+          .filter((t) => t.kind === "air" && t.id !== id)
+          .map((t) => make("fly:" + t.id, "飞往" + t.city, fare(s, id, p))),
         skip,
       ];
-    case "debt":
+    case "debt": {
+      const list = saleLots(s).flatMap((t) => {
+        const lot = s.lots[t.id];
+        const rows = [make("sell:" + t.id, "整块卖出 · +" + proceeds(s, t.id) + " 万")];
+        if (lot.level > 1) rows.unshift(make("cut:" + t.id, "降一级 · +" + proceeds(s, t.id, true) + " 万"));
+        return rows;
+      });
+      if (s.prompt.funding) return [...list, make("confirm", "结束筹款")];
       return [
-        ...owned(s, p).flatMap((t) => {
-          const a = s.lots[t.id];
-          const list = [make("sell:" + t.id, "整块卖出 · +" + proceeds(s, t.id) + " 万")];
-          if (a.level > 1)
-            list.unshift(make("cut:" + t.id, "降一级 · +" + assetCost(t.id, a.grey) / 2 + " 万"));
-          return list;
-        }),
-        make("auto", "自动变卖"),
+        ...list,
+        p.cash >= sum ? make("confirm", "确认支付") : make("auto", "自动变卖并支付"),
         make("quit", "认输出局"),
       ];
+    }
   }
 }
 // One atomic transition. Call with no key to resolve one queued effect.
@@ -710,7 +664,7 @@ export function step(s, key, now = Date.now()) {
 function transition(s, key, now) {
   if (s.winner !== null) return false;
   const q = s.prompt;
-  if (q?.op === "debt" && now >= q.until) key = "auto";
+  if (q?.op === "debt" && now >= q.until) key = s.players[q.who].cash >= q.sum ? "confirm" : "auto";
   const c = q && choices(s).find((x) => x.key === key && !x.disabled);
   if ((q && !c) || (!q && key != null)) return false;
   s.fx = null;
@@ -733,10 +687,10 @@ function transition(s, key, now) {
       break;
     }
     case "income": {
-      const n = q.bonus ? 300 : map[q.id].cash;
+      const n = q.bonus ? 500 : map[q.id].cash;
       const before = p.power;
       if (key === "cash") p.cash += n;
-      else power(p, n / 10);
+      else power(p, q.bonus ? 40 : map[q.id].points);
       log(s, key === "cash" ? p.name + "领取 " + n + " 万" : powerChange(s, p, before));
       break;
     }
@@ -758,9 +712,13 @@ function transition(s, key, now) {
     case "acquire": {
       if (key === "skip") break;
       const a = s.lots[q.id];
-      if (key === "take") {
+      if (key === "fund") {
+        ask(s, "debt", p, { id: q.id, funding: true, sum: 0, until: now + 60000 });
+        break;
+      }
+      if (q.op === "acquire") {
         s.players[a.owner].cash += c.cost;
-        a.owner = p.id;
+        s.lots[q.id] = { owner: p.id, grey: key === "takeGrey", level: 1 };
       } else if (key === "up") a.level++;
       else s.lots[q.id] = { owner: p.id, grey: key === "grey", level: 1 };
       s.fx = { kind: "build", id: q.id, who: p.id };
@@ -770,7 +728,7 @@ function transition(s, key, now) {
           "花 " +
           c.cost +
           " 万" +
-          (key === "take" ? "收购" : key === "up" ? "升级" : "买入") +
+          (q.op === "acquire" ? "收购" : key === "up" ? "升级" : "买入") +
           map[q.id].name +
           "（" +
           (s.lots[q.id].grey ? "灰产" : "白产") +
@@ -779,16 +737,27 @@ function transition(s, key, now) {
       );
       break;
     }
-    case "rail": {
-      if (key === "train") {
-        const dest = nextTile(p, "rail").id;
-        move(s, p, dest + (dest < p.pos ? 72 : 0), "rail", false);
+    case "station":
+      if (key === "station") {
+        s.lots[q.id] = { owner: p.id, level: 1 };
+        log(s, p.name + "花 " + c.cost + " 万买入" + map[q.id].name);
       }
+      ask(s, map[q.id].kind, p, { id: q.id });
+      break;
+    case "rail":
+    case "air": {
+      if (key === "skip") break;
+      const receiver = s.players[s.lots[q.id]?.owner];
+      if (receiver) receiver.cash += c.cost;
+      const rail = q.op === "rail";
+      const dest = rail ? nextTile(p, "rail").id : Number(key.slice(4));
+      move(s, p, dest + (rail && dest < p.pos ? 72 : 0), q.op, false);
+      s.fx.ticket = c.cost
+        ? c.cost + " 万" + (receiver ? "付给" + receiver.name : "付给系统")
+        : "自有站点免费";
+      log(s, p.name + "从" + map[q.id].name + "出发，" + s.fx.ticket);
       break;
     }
-    case "air":
-      if (key !== "skip") move(s, p, Number(key.slice(4)), "air", false);
-      break;
   }
   return true;
 }

@@ -1,6 +1,14 @@
 const arcadeSaves = (() => {
   const prefix = "mini-game-arcade:save:";
 
+  // Retire the pre-transport economy only. Do not clear other games or current rooms.
+  try {
+    const key = prefix + "tycoon";
+    const raw = window.localStorage.getItem(key);
+    if (raw && JSON.parse(raw)?.version < 3) window.localStorage.removeItem(key);
+    window.localStorage.removeItem("arcade:tycoon:rooms");
+  } catch { /* Storage may be disabled. */ }
+
   function read(gameId) {
     try {
       const save = JSON.parse(window.localStorage.getItem(prefix + gameId));

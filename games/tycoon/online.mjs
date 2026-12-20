@@ -1,12 +1,12 @@
 import "../../js/room-client.js";
 import "../gomoku/online-config.js";
 import { marker, die } from "./art.mjs?v=2";
-import { profiles } from "./rules.mjs?v=4";
+import { profiles } from "./rules.mjs?v=5";
 
 const endpoint = globalThis.arcadeRoomEndpoint,
   client = globalThis.arcadeRooms;
 const game = "tycoon";
-const index = "arcade:tycoon:rooms";
+const index = "arcade:tycoon:rooms:v3";
 const $ = (id) => document.getElementById(id);
 const seatNames = ["红方", "蓝方", "黄方", "紫方"];
 const button = (op, text, cls = "soft", extra = "") =>

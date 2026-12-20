@@ -141,7 +141,7 @@ export function deadline(room, online, now) {
   if (q.op === "debt") times.push(q.until);
   if (paused(room, online)) m.aiAt = 0;
   else if (computer(room.seats[q.who])) {
-    m.aiAt ||= Math.max(now + 1400, (m.playedUntil ?? 0) + 750);
+    m.aiAt ||= Math.max(now + 800, (m.playedUntil ?? 0) + 450);
     times.push(m.aiAt);
   } else m.aiAt = 0;
   if (room.vacantSince == null) times.push(now + checkpoint);

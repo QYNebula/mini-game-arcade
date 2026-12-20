@@ -1,3 +1,4 @@
+import { version as tycoonVersion } from "../../games/tycoon/rules.mjs";
 import { DurableObject } from "cloudflare:workers";
 import * as tycoon from "./tycoon-room.js";
 import { games } from "./games.js";
@@ -141,7 +142,13 @@ export class GameRoom extends DurableObject {
   }
 
   load() {
-    return this.ctx.storage.kv.get("room");
+    const room = this.ctx.storage.kv.get("room");
+    // Retire legacy tycoon rooms on first access, including reconnects and alarms.
+    if (room?.game === "tycoon" && room.economy !== tycoonVersion) {
+      this.closeRoom();
+      return null;
+    }
+    return room;
   }
 
   isOnline(id, except = null) {
@@ -285,6 +292,7 @@ export class GameRoom extends DurableObject {
       const seats = Array(data.game === "tycoon" ? 2 : games[data.game].seats).fill(null);
       seats[0] = data.game === "tycoon" ? tycoon.newSeat(person) : { kind: "human", id: person.id };
       this.commit({
+        ...(data.game === "tycoon" ? { economy: tycoonVersion } : {}),
         code: data.code, game: data.game, phase: "lobby", host: person.id,
         seats, people: [person], nextNumber: 2, match: null, notice: "",
       });

@@ -1,59 +1,80 @@
-import { nextTile, crossesHome, map, choices, owned, value, toll, protection, limits } from "./rules.mjs?v=4";
+import {
+  nextTile,
+  crossesHome,
+  map,
+  choices,
+  owned,
+  value,
+  toll,
+  multiplier,
+  proceeds,
+} from "./rules.mjs?v=5";
+
 export function decide(s) {
-  const { who, op, id } = s.prompt,
+  const { who, op, id, funding } = s.prompt,
     p = s.players[who],
     a = s.lots[id];
+  if (op === "roll") return "roll";
   const options = choices(s).filter((c) => !c.disabled);
-  const has = (k) => options.some((c) => c.key === k);
-  const reserve = [450, 550, 350, 450][who];
+  const find = (k) => options.find((c) => c.key === k);
+  const reserve = [500, 650, 350, 450][who];
+  const affordable = (k, buffer = reserve) => find(k)?.cost + buffer <= p.cash;
   const rivals = s.players.filter((x) => x !== p && !x.out);
-  const strongest = Math.max(...rivals.map((x) => x.power));
-  const affordable = (k) => options.some((c) => c.key === k && p.cash >= c.cost + reserve);
+  // Evaluate expected rent across all remaining visitors, not only the weakest one.
+  const grey = rivals.reduce((n, x) => n + multiplier(true, p.power, x.power), 0) / rivals.length;
+  const preferGrey = grey > multiplier(false, p.power, 0) + [6, 18, -6, 2][who];
   switch (op) {
-    case "roll":
-      return "roll";
-    case "income": {
-      const need = Math.max(
-        0,
-        ...owned(s, p).map((t) => (s.lots[t.id].grey ? limits[s.lots[t.id].level - 1] : 0)),
-      );
-      const target = Math.max(need, Math.min([60, 45, 65, 75][who], strongest + 20));
-      return p.cash < reserve || p.power >= target ? "cash" : "power";
-    }
+    case "income":
+      return p.cash < reserve ||
+        (p.cash < reserve * 2 && p.power > Math.max(...rivals.map((x) => x.power)) + 30)
+        ? "cash"
+        : "power";
     case "buy":
-      if (affordable("grey") && who !== 1 && (p.power > strongest - 20 || who === 2)) return "grey";
-      if (affordable("white")) return "white";
-      return affordable("grey") ? "grey" : "skip";
+      return p.cash >= map[id].price + reserve ? (preferGrey ? "grey" : "white") : "skip";
     case "upgrade":
-      return options.some((c) => c.key === "up" && p.cash >= c.cost + reserve * 0.55) ? "up" : "skip";
-    case "acquire":
-      if (a.level >= 3 && p.power > s.players[a.owner].power && affordable("take")) return "take";
-      if (a.grey && protection(p.power) < a.level && p.power < s.players[a.owner].power) return "skip";
-      return affordable("take") && options[0].cost <= value(id, a) * (a.grey ? 1.25 : 1.32) ? "take" : "skip";
+      return affordable("up", reserve * 0.65) ? "up" : "skip";
+    case "acquire": {
+      const key = preferGrey ? "takeGrey" : "takeWhite";
+      if (s.prompt.raised) return affordable(key, 100) ? key : "skip";
+      // Rebuilding an expensive rival tower is rarely worth draining the reserve.
+      if ((a.level === 1 || (s.players[a.owner].cash > 3000 && p.cash > 5000)) && affordable(key)) return key;
+      if (
+        find("fund") &&
+        a.level === 1 &&
+        p.cash < map[id].price &&
+        p.cash > reserve * 0.6 &&
+        owned(s, p).some((t) => t.price <= 200 && p.cash + proceeds(s, t.id) >= map[id].price + 100)
+      )
+        return "fund";
+      return "skip";
+    }
+    case "debt": {
+      if (!funding) return find("confirm") ? "confirm" : "auto";
+      if (p.cash >= value(id, a) + 100) return "confirm";
+      const t = owned(s, p).find((t) => t.price <= 200 && p.cash + proceeds(s, t.id) >= value(id, a) + 100);
+      return t ? "sell:" + t.id : "confirm";
+    }
     case "bail":
-      return p.cash > 650 && owned(s, p).length < 6 ? "pay" : "skip";
-    case "debt":
-      return "auto";
+      return p.cash > reserve + 500 && owned(s, p).length < 8 ? "pay" : "skip";
+    case "station":
+      return affordable("station", reserve * 1.35) ? "station" : "skip";
     case "air":
     case "rail": {
-      const risk = (pos) =>
-        [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].reduce((n, d) => {
-          const i = (pos + d) % map.length,
-            b = s.lots[i];
-          return n + ((6 - Math.abs(7 - d)) * (b && b.owner !== who ? toll(s, i, p).sum : 0)) / 36;
-        }, 0);
-      if (op === "rail") {
-        const dest = nextTile(p, "rail").id;
-        return has("train") &&
-          p.cash > 130 &&
-          (crossesHome(p, p.pos, (dest - p.pos + 72) % 72) || risk(p.pos) > risk(dest) + 30)
-          ? "train"
-          : "skip";
-      }
-      const best = options
-        .sort((a, b) => risk(Number(a.key.slice(4))) - risk(Number(b.key.slice(4))))
-        .find((x) => x.key !== "skip");
-      return best && p.cash > 200 && risk(p.pos) > risk(Number(best.key.slice(4))) + 80 ? best.key : "skip";
+      const risk = (pos) => {
+        if (p.shield) return 0;
+        let total = 0;
+        for (let d = 2; d <= 12; d++) {
+          const i = (pos + d) % 72;
+          if (s.lots[i] && map[i].kind === "lot") total += (6 - Math.abs(7 - d)) * toll(s, i, p).due;
+        }
+        return total / 36;
+      };
+      const dest = nextTile(p, op).id;
+      const k = op === "rail" ? "train" : "fly:" + dest;
+      const ride = find(k);
+      if (!ride) return "skip";
+      const reward = op === "rail" && crossesHome(p, p.pos, (dest - p.pos + 72) % 72);
+      return reward || risk(p.pos) > risk(dest) + ride.cost ? k : "skip";
     }
   }
 }

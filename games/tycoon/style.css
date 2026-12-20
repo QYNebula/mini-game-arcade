@@ -1422,3 +1422,55 @@ dialog .line {
   position: absolute;
   inset: -45%;
 }
+#airspace .event {
+  cursor: pointer;
+}
+.tools {
+  flex-wrap: wrap;
+}
+#rent-key {
+  position: absolute;
+  bottom: 4px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  width: max-content;
+  max-width: 95%;
+  font-size: clamp(10px, 2.7vw, 13px);
+  padding: 5px 7px;
+  color: #fffbea;
+  border-radius: 8px;
+  background: #152e31ed;
+  text-align: center;
+  z-index: 6;
+}
+#rent-key b,
+.lot-label.price {
+  padding: 2px 3px;
+  border-radius: 4px;
+  color: #fff;
+}
+.lot-label.mine,
+#rent-key .mine {
+  background: #315991;
+}
+.lot-label.free,
+#rent-key .free {
+  background: #17704a;
+}
+.lot-label.low,
+#rent-key .low {
+  background: #ffe27c;
+  color: #352600;
+}
+.lot-label.mid,
+#rent-key .mid {
+  background: #b24c06;
+}
+.lot-label.high,
+#rent-key .high {
+  background: #a3182b;
+}
+.lot-label.route-owner {
+  text-shadow: 0 1px 3px #241400;
+}

@@ -1,5 +1,5 @@
-import { timing } from "./timing.mjs?v=4";
-import { operation } from "./rules.mjs?v=4";
+import { timing } from "./timing.mjs?v=5";
+import { station, toll, fare } from "./rules.mjs?v=5";
 import { initModels, modelIndex } from "./buildings.mjs?v=2";
 import { colors, special } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
@@ -46,11 +46,17 @@ function position(el, x, y) {
 }
 function setPins() {
   const d = clamp(size * 0.54, 13, 39);
-  for (const { id, el, sale, text } of labels) {
-    const [x, y] = project(center(id));
-    position(el, x, y + (sale ? 0 : size * sy * 0.26));
-    el.style.fontSize = clamp(size * 0.27, 10, 14) + "px";
-    el.textContent = size < 33 ? (sale ? "卖" : text.startsWith("降") ? text[2] + "级" : "停") : text;
+  for (const { id, el, sale, text, price } of labels) {
+    const point = center(id);
+    // Keep ticket badges in a separate row when adjacent streets are only a few pixels apart.
+    if (price && station(id) && size < 38) {
+      const axis = Math.abs(point[0]) === 11 ? 0 : 1;
+      point[axis] -= Math.sign(point[axis]) * Math.max(1.25, 28 / size);
+    }
+    const [x, y] = project(point);
+    position(el, x, y + (price || sale ? 0 : size * sy * 0.25));
+    el.style.fontSize = clamp(size * 0.29, price && size < 14 ? 8 : 9, 14) + "px";
+    el.textContent = price ? text : size < 33 ? (sale ? "卖" : text === "停业" ? "停" : text) : text;
   }
   for (const p of pins) {
     const [x, y] = p.point;
@@ -188,7 +194,7 @@ export function resetCamera() {
   follow = false;
   draw();
 }
-export function sync(s, preview, seller) {
+export function sync(s, preview, seller, offers, viewer) {
   // Fit every sale candidate on screen once, then let the player zoom or drag.
   if (seller != null && !savedView) {
     savedView = { zoom, panX, panY, follow, angle, tilt };
@@ -201,23 +207,48 @@ export function sync(s, preview, seller) {
     savedView = null;
   }
   const lots = s ? s.lots : preview;
-  items = Object.entries(lots).map(([id, a]) => {
-    const [x, y] = center(+id);
-    return { id: +id, x, y, index: modelIndex(a) };
-  });
+  items = Object.entries(lots)
+    .filter(([id]) => !station(+id))
+    .map(([id, a]) => {
+      const [x, y] = center(+id);
+      return { id: +id, x, y, index: modelIndex(a) };
+    });
   active = s ? (s.prompt?.who ?? s.order[s.turn]) : 0;
   const players = s ? s.players.filter((p) => !p.out) : [];
   $("pins").replaceChildren();
   labels = [];
   if (s)
-    for (const { id } of items) {
-      const sale = s.lots[id].owner === seller;
-      const text = sale ? "可卖" : operation(s, id).status;
-      if (!text || (seller != null && !sale)) continue;
+    for (const key of Object.keys(lots)) {
+      const id = +key,
+        a = lots[id],
+        sale = offers.has(id),
+        travel = station(id);
+      const price = viewer && seller == null;
+      let text = "",
+        tone = "";
+      if (sale) text = "可卖";
+      else if (seller != null) continue;
+      else if (price) {
+        const own = a.owner === viewer.id;
+        const amount = travel ? fare(s, id, viewer) : toll(s, id, viewer).due;
+        text = own ? "自有" : travel ? "票" + amount : amount ? String(amount) : "免";
+        tone = own
+          ? "mine"
+          : !amount
+            ? "free"
+            : amount > viewer.cash
+              ? "high"
+              : amount < viewer.cash * 0.3
+                ? "low"
+                : "mid";
+      } else if (travel) text = a.owner + 1 + "号";
+      else if (a.grey && s.tick < s.freeze) text = "停业";
+      if (!text) continue;
       const el = document.createElement("span");
-      el.className = sale ? "lot-label sale" : "lot-label";
+      el.className = "lot-label " + (sale ? "sale" : price ? "price " + tone : travel ? "route-owner" : "");
+      if (travel && !sale && !price) el.style.background = colors[a.owner];
       $("pins").append(el);
-      labels.push({ id, el, sale, text });
+      labels.push({ id, el, sale, text, price });
     }
   pins = players.map((p) => {
     const group = players.filter((b) => b.pos === p.pos);

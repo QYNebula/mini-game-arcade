@@ -1,6 +1,6 @@
-import { network, tabs, lobby, roomMenu } from "./online.mjs?v=4";
-import { timing } from "./timing.mjs?v=4";
-import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=4";
+import { network, tabs, lobby, roomMenu } from "./online.mjs?v=5";
+import { timing } from "./timing.mjs?v=5";
+import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=5";
 import { modelIndex } from "./buildings.mjs?v=2";
 import {
   map,
@@ -10,19 +10,23 @@ import {
   create,
   step,
   choices,
-  owned,
+  holdings,
+  version,
+  station,
+  proceeds,
+  saleLots,
+  fare,
+  quote,
+  multiplier,
   value,
   rent,
-  operation,
   toll,
-  protection,
-  rank,
   worth,
   cards,
   profiles,
   assetCost,
-} from "./rules.mjs?v=4";
-import { decide } from "./bot.mjs?v=4";
+} from "./rules.mjs?v=5";
+import { decide } from "./bot.mjs?v=5";
 import { icon, seal, marker, terminal, special, colors, districts, house, die } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 const key = "tycoon";
@@ -60,21 +64,15 @@ function beep(f = 560, len = 0.09) {
 }
 function read() {
   const s = arcadeSaves.read(key)?.state;
-  if (![1, 2].includes(s?.version) || !Array.isArray(s.players) || !Array.isArray(s.log)) return null;
+  if (s?.version !== version || !Array.isArray(s.players) || !Array.isArray(s.log)) return null;
   if (s.players.some((p) => !/^([一-龥0-9]+)$/.test(p.name)) || s.log.some((e) => /[<>]/.test(e.text)))
     return null;
-  if (s.version === 1) {
-    s.players.forEach((p, i) => (p.home = homes(s.players.length)[i]));
-    for (const q of [s.prompt, ...s.queue]) if (q?.op === "income" && q.id === 0) q.bonus = true;
-    s.version = 2;
-    s.log.push({ round: s.round, text: "旧局已沿用原现金、位置和资产，后续使用个人起点与新版租金。" });
-  }
   return s;
 }
 function save() {
   if (room) return;
   saveFailed = !arcadeSaves.write(key, {
-    version: 2,
+    version,
     summary: state.winner === null ? "第 " + state.round + " 轮 · " + state.players.length + " 人" : "已结束",
     state,
   });
@@ -133,7 +131,7 @@ function setup() {
           "</div>",
       )
       .join("") +
-    '<p class="note">每人携 1,500 万分区出发，随机决定先后。坚持到最后一人。地图中的建筑为预览，开局后全部开放。</p>' +
+    '<p class="note">每人携 3,500 万分区出发，随机决定先后。坚持到最后一人。地图中的建筑为预览，开局后全部开放。</p>' +
     btn(icon("die") + "开始游戏", "data-new", "primary") +
     (saved && saved.winner === null
       ? btn("继续第 " + saved.round + " 轮 · " + saved.players.length + " 人", "data-resume")
@@ -158,7 +156,7 @@ const preview = Object.fromEntries(
   ]),
 );
 function tileBody(t, a) {
-  if (a) {
+  if (a && !station(t.id)) {
     const index = modelIndex(a);
     return (
       '<i class="estate" style="background-position:' +
@@ -237,20 +235,47 @@ function seller() {
   if (room && (lost || sending || room.seat !== q.who || room.seats[q.who].delegated)) return null;
   return q.who;
 }
+let rentView = false;
+function perspective() {
+  if (!state) return null;
+  const active = state.players[state.prompt?.who ?? state.order[state.turn]];
+  return (
+    state.players[room?.seat] ??
+    (active.human ? active : (state.players.find((x) => x.human && !x.out) ?? active))
+  );
+}
+$("rents").onclick = () => {
+  if (state && !busy) {
+    rentView = !rentView;
+    board();
+  }
+};
 function board() {
-  const selling = seller();
+  const selling = seller(),
+    offers = new Set(selling == null ? [] : saleLots(state).map((t) => t.id));
+  const viewer = rentView && selling == null ? perspective() : null;
+  $("rents").hidden = !state || selling != null;
+  $("rents").setAttribute("aria-pressed", String(!!viewer));
+  $("rents").classList.toggle("selected", !!viewer);
+  const legend = $("rent-key");
+  legend.hidden = !viewer;
+  if (viewer)
+    legend.innerHTML =
+      viewer.name +
+      " · 万　<b class='mine'>自有</b> <b class='free'>免</b> <b class='low'>低于现金30%</b> <b class='mid'>可付</b> <b class='high'>不足</b>";
+
   $("board").classList.toggle("selling", selling != null);
   for (const t of map) {
     const a = (state?.lots ?? preview)[t.id],
       cell = $("tile" + t.id);
-    const offer = !!a && a.owner === selling;
+    const offer = offers.has(t.id);
     cell.classList.toggle("sellable", offer);
     cell.setAttribute("aria-label", cell.title + (offer ? "，可变卖" : ""));
     const version = a ? [a.owner, a.grey, a.level].join("-") : "none";
     if (cell.dataset.version !== version) {
       cell.dataset.version = version;
       cell.style.setProperty("--stripe", a ? colors[a.owner] : districts[t.d]);
-      cell.classList.toggle("owned", !!a);
+      cell.classList.toggle("owned", !!a && !station(t.id));
       cell.innerHTML = tileBody(t, a);
     }
     cell.classList.toggle(
@@ -269,37 +294,68 @@ function board() {
       '<i class="origin" style="--c:' + colors[i] + '">' + icon("flag") + "</i>",
     );
   });
-  sync(state, preview, selling);
-}
-function rentLabel(id) {
-  const { base, status } = operation(state, id);
-  return (status ? status + " · " : "") + base + " 万";
+  sync(state, preview, selling, offers, viewer);
 }
 function saleDetails(t) {
-  const id = seller();
-  if (id == null || state.lots[t.id]?.owner !== id) return "";
-  const gap = state.prompt.sum - state.players[id].cash;
+  const q = state.prompt;
+  if (seller() == null || !saleLots(state).some((x) => x.id === t.id)) return "";
+  const p = state.players[q.who];
   const buttons = choices(state)
     .filter((c) => c.key.endsWith(":" + t.id))
     .map((c) => {
-      const a = state.lots[t.id],
-        unit = assetCost(t.id, a.grey) / 2;
-      const remaining = gap - (c.key.startsWith("cut:") ? unit : unit * a.level);
+      const balance = p.cash + proceeds(state, t.id, c.key.startsWith("cut:")) - q.sum;
       return btn(
         c.label +
           "<small>" +
-          (remaining > 0 ? "仍差 " + remaining + " 万" : "付清后余 " + -remaining + " 万") +
-          "</small>",
+          (balance < 0 ? "仍差 " + -balance : (q.funding ? "现金 " : "付清后余 ") + balance) +
+          " 万</small>",
         'data-rev="' + state.revision + '" data-key="' + c.key + '"',
         "option",
       );
     });
+  return '<section class="sale-panel"><b id="sale-clock"></b>' + buttons.join("") + "</section>";
+}
+function lotInfo(t, a) {
+  const id = t.id,
+    viewer = perspective();
+  if (!a)
+    return (
+      pair("白产 / 灰产同价", t.price + " 万") +
+      pair("升级至二、三、四级", [2, 3, 4].map((level) => assetCost(id, level)).join(" / ") + " 万") +
+      pair("各级基础过路费", [1, 2, 3, 4].map((level) => rent(id, { level })).join(" / ") + " 万") +
+      (viewer
+        ? "<h3>" +
+          viewer.name +
+          "购入后的一级租金预估</h3>" +
+          state.players
+            .filter((p) => p.id !== viewer.id && !p.out)
+            .map((p) => {
+              const projected = (grey) =>
+                Math.round((rent(id, { level: 1 }) * multiplier(grey, viewer.power, p.power)) / 100);
+              return pair(p.name + "到访", "白 " + projected(false) + " 万 / 灰 " + projected(true) + " 万");
+            })
+            .join("") +
+          "不含临时免租或停业。"
+        : "") +
+      "白产看业主权力，灰产看来客与业主的权力差。"
+    );
+  const owner = state.players[a.owner];
+  const rows = state.players
+    .filter((p) => !p.out && p.id !== a.owner)
+    .map((p) => {
+      const { due, pct, frozen, sum } = toll(state, id, p);
+      const reason = frozen ? "停业" : sum && p.shield ? "免租一次" : pct + "%";
+      return pair(p.name + " · 权力 " + p.power + " 到访", reason + " · " + due + " 万");
+    });
   return (
-    '<section class="sale-panel"><b>还差 ' +
-    gap +
-    ' 万 · <span id="sale-clock"></span></b>' +
-    buttons.join("") +
-    "</section>"
+    pair("所有人", badge(owner) + " · 权力 " + owner.power) +
+    pair((a.grey ? "灰产" : "白产") + " · " + a.level + " 级", "现值 " + value(id, a) + " 万") +
+    (a.level < 4 ? pair("下一级升级费", assetCost(id, a.level + 1) + " 万") : "") +
+    pair("基础过路费", rent(id, a) + " 万") +
+    rows.join("") +
+    (viewer.id !== owner.id
+      ? pair(viewer.name + "收购价", quote(state, id, viewer) == null ? "权力不足" : value(id, a) + " 万")
+      : "")
   );
 }
 function inspect(t) {
@@ -309,16 +365,16 @@ function inspect(t) {
       "普通停留可选 " +
       t.cash +
       " 万或 " +
-      t.cash / 10 +
+      t.points +
       " 权力。" +
       (state?.players.some((p) => p.home === t.id)
-        ? "步行或乘高铁经过、抵达自己的起点时，改为 300 万或 30 权力，仅领一次。"
+        ? "步行或乘高铁经过、抵达自己的起点时，先领 800 万，再选 500 万或 40 权力，仅领一次。"
         : ""),
     jail: "暂停两回合。下次行动时可支付 100 万保释。",
     good: "抽取一张机会卡，立即生效。",
     fate: "抽取一张命运卡，立即判定。",
-    air: "支付 80 万飞往其他机场，不领取起点奖励。",
-    rail: "支付 30 万前往下一站，途中经过起点可领奖。",
+    air: "飞往其他机场，不领取起点奖励。",
+    rail: "前往下一站，途中经过起点可领奖。",
     road: "再掷一枚骰子，向前移动并触发落点。",
   };
   const guests = state?.players.filter((p) => p.pos === t.id && !p.out) || [];
@@ -335,52 +391,41 @@ function inspect(t) {
             .map((p) => pair("个人起点", badge(p)))
             .join("")
         : "") +
-      (t.kind !== "lot"
-        ? describe[t.kind]
-        : a
-          ? pair("所有人", badge(state.players[a.owner])) +
-            pair("产业", (a.grey ? "灰产" : "白产") + " · " + a.level + " 级") +
-            pair("基础过路费", rentLabel(t.id)) +
-            (a.grey
-              ? state.players
-                  .filter((p) => !p.out && p.id !== a.owner)
-                  .map((p) => {
-                    const { sum } = toll(state, t.id, p);
-                    return pair(p.name + "到访", p.shield && sum ? "免租一次" : sum + " 万");
-                  })
-                  .join("")
-              : "") +
-            pair("整块变卖价值", value(t.id, a) / 2 + " 万") +
-            saleDetails(t)
-          : [false, true]
-              .map(
-                (g) =>
-                  pair(g ? "灰产" : "白产", assetCost(t.id, g) + " 万" + (g ? " · 需 10 权力" : "")) +
-                  pair(
-                    "各级过路费",
-                    [1, 2, 3, 4].map((level) => rent(t.id, { grey: g, level })).join(" / ") + " 万",
-                  ),
-              )
-              .join("")) +
+      (station(t.id)
+        ? pair("购入价", t.price + " 万") +
+          pair("出发站业主", a ? badge(state.players[a.owner]) : "无主") +
+          pair("乘车 / 登机票价", fare(state ?? { lots: {} }, t.id, perspective() ?? { id: -1 }) + " 万") +
+          describe[t.kind] +
+          "只在出发时收费，业主免费。"
+        : t.kind === "lot"
+          ? lotInfo(t, a)
+          : describe[t.kind]) +
+      (a ? pair("整块变卖价值", proceeds(state, t.id) + " 万") + saleDetails(t) : "") +
       (guests.length ? "<h3>停留玩家</h3>" + guests.map(badge).join("　") : ""),
   );
   if ($("sale-clock")) countdown();
 }
 function playerInfo(p) {
   dialog(
-    p.name + " · " + rank(p.power),
+    p.name,
     pair("现金", p.cash + " 万") +
-      pair("权力", p.power + " / 100") +
+      pair("权力", p.power) +
       pair("总资产", worth(state, p) + " 万") +
       pair("个人起点", map[p.home].name + " · 第 " + p.home + " 格") +
       pair("当前位置", map[p.pos].name) +
       (p.shield ? "下次免租" : "") +
       "<h3>名下产业</h3>" +
-      (owned(state, p)
+      (holdings(state, p)
         .map((t) =>
           pair(
             t.name,
-            (state.lots[t.id].grey ? "灰" : "白") + state.lots[t.id].level + " 级 · 租 " + rentLabel(t.id),
+            station(t.id)
+              ? "交通 · " + t.price + " 万"
+              : (state.lots[t.id].grey ? "灰" : "白") +
+                  state.lots[t.id].level +
+                  " 级 · 基础租 " +
+                  rent(t.id, state.lots[t.id]) +
+                  " 万",
           ),
         )
         .join("") || "暂无产业"),
@@ -393,40 +438,49 @@ function actionText(q, p) {
     case "roll":
       return [p.name + "的回合", t.name + " · 掷两枚骰子前进" + (p.shield ? " · 下次免租" : "")];
     case "income":
-      return [q.bonus ? "个人起点奖励" : "领取收入", "现金与权力二选一，权力最多 100。"];
+      return [q.bonus ? "已到账 800 万" : "领取收入", q.bonus ? "起点额外奖励二选一" : "现金与权力二选一"];
     case "buy":
       return [
-        t.city + " · " + t.name + "（无主）",
-        "一级基础租金　白产 " +
-          rent(t.id, { grey: false, level: 1 }) +
-          " 万 / 灰产 " +
-          rent(t.id, { grey: true, level: 1 }) +
-          " 万",
+        t.city + " · " + t.name,
+        "基础租金 " + rent(t.id, { level: 1 }) + " 万 · 白产看自身权力，灰产看双方权力差",
       ];
     case "upgrade":
       return [
         t.name + " · " + (a.grey ? "灰产" : "白产") + a.level + " 级",
-        "升级后基础租金 " + rent(t.id, { ...a, level: a.level + 1 }) + " 万",
+        "升级后基础租金 " + rent(t.id, { level: a.level + 1 }) + " 万",
+      ];
+    case "station":
+      return [
+        t.name + " · 无主",
+        "每次从本站出发收 " + fare(state, t.id, p) + " 万，自己免费。不可升级或收购。",
       ];
     case "acquire":
       return [
-        t.name + " · " + (a.grey ? "灰产" : "白产") + a.level + " 级",
-        "业主 " +
-          state.players[a.owner].name +
-          " · 权力 " +
+        t.name + " · 收购",
+        "权力 " +
+          p.power +
+          " ＞ " +
           state.players[a.owner].power +
-          "<br>" +
-          (a.grey && protection(p.power) < a.level
-            ? "收购后" + (protection(p.power) ? "仅按 " + protection(p.power) + " 级收租" : "暂时停业")
-            : state.log.at(-1).text),
+          " · 现金 " +
+          p.cash +
+          " 万。收购后重置为一级，重新选择性质。",
       ];
     case "bail":
       return ["服刑剩余 " + p.jail + " 回合", "保释后可立即掷骰。服刑期间仍收取租金。"];
-    case "debt":
+    case "debt": {
+      const gap = (q.funding ? quote(state, t.id, p) : q.sum) - p.cash;
       return [
-        "待付 " + q.sum + " 万",
-        "还差 " + (q.sum - p.cash) + " 万 · " + (p.human ? "<b id='seconds'></b> 后自动变卖" : "电脑清算中"),
+        q.funding ? "为收购" + t.name + "筹款" : "待付 " + q.sum + " 万",
+        "现金 " +
+          p.cash +
+          " 万 · " +
+          (gap > 0 ? "还差 " + gap + " 万" : q.funding ? "已够收购" : "付清后余 " + -gap + " 万") +
+          " · " +
+          (p.human
+            ? "<b id='seconds'></b> 后" + (q.funding ? "结束筹款" : gap > 0 ? "自动清偿" : "自动支付")
+            : "电脑清算中"),
       ];
+    }
     case "air":
       return ["选择降落机场", "直飞目的地，不领取起点奖励。"];
     case "rail":
@@ -574,7 +628,7 @@ function draw() {
         badge(x) +
         (room?.seat === x.id ? " · 我" : room?.seats[x.id].delegated ? " · 代打" : "") +
         "<small>" +
-        (x.out ? "出局" : x.jail ? "服刑 " + x.jail + " 回合" : rank(x.power) + (x.shield ? " · 免租" : "")) +
+        (x.out ? "出局" : x.jail ? "服刑 " + x.jail + " 回合" : x.shield ? "免租一次" : "") +
         "</small></div>" +
         '<div class="balance">' +
         icon("money") +
@@ -583,7 +637,7 @@ function draw() {
         icon("bank") +
         x.power +
         '<small style="margin-left:auto">' +
-        owned(s, x).length +
+        holdings(s, x).length +
         " 产</small></div></div></button>",
     )
     .join("");
@@ -624,19 +678,18 @@ function draw() {
     const [title, desc] = actionText(q, p);
     action =
       "<h2>" + title + '</h2><p class="note">' + (q.op !== "roll" ? badge(p) + " · " : "") + desc + "</p>";
-    if (seller() != null) action += '<p class="caption">点地图上的「卖」，选择降一级或整块卖出。</p>';
+    if (seller() != null)
+      action += '<p class="caption">点地图上的「卖」降级或卖出，凑够后可继续卖普通产业。</p>';
     if (q.op === "roll")
       action += '<div class="dice">' + (s.dice.length ? s.dice : [5, 3]).map(die).join("") + "</div>";
     if (p.human && (!room || room.seat === p.id)) {
       action += choices(s)
-        .filter((c) => q.op !== "debt" || c.key === "auto" || c.key === "quit")
+        .filter((c) => q.op !== "debt" || !c.key.includes(":"))
         .map((c) =>
           btn(
             (c.key === "roll" ? icon("die") : "") +
               c.label +
-              (c.cost
-                ? "<small>" + c.cost + " 万" + (c.pts ? " · 需 " + c.pts + " 权力" : "") + "</small>"
-                : ""),
+              (c.cost ? "<small>" + c.cost + " 万" + "</small>" : ""),
             'data-key="' + c.key + '" data-rev="' + s.revision + '" ' + (c.disabled ? "disabled" : ""),
             c.key === "roll"
               ? "primary"
@@ -695,11 +748,25 @@ async function animate(fx) {
     panel.className = "event";
     const eyebrow = document.createElement("small"),
       head = document.createElement("strong");
-    eyebrow.textContent = label;
+    eyebrow.textContent = label + " · 点击跳过";
     head.textContent = title;
     panel.append(eyebrow, head, detail);
     layer.replaceChildren(panel);
-    await wait(time(ms));
+    panel.setAttribute("role", "button");
+    panel.tabIndex = 0;
+    await new Promise((resolve) => {
+      const timeout = setTimeout(resolve, time(ms));
+      panel.onclick = () => {
+        clearTimeout(timeout);
+        resolve();
+      };
+      panel.onkeydown = (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          panel.click();
+        }
+      };
+    });
     panel.remove();
   }
   if (fx.card) {
@@ -736,7 +803,10 @@ async function animate(fx) {
       : !fx.card && (fx.kind === "air" || fx.kind === "rail")
         ? state.players[fx.who].name +
           "乘" +
-          (fx.kind === "rail" ? "高铁 · 30 万" : "飞机 · 80 万") +
+          (fx.kind === "rail" ? "高铁" : "飞机") +
+          " · " +
+          fx.ticket +
+          " · " +
           "前往" +
           map[fx.to].name
         : "";
@@ -787,7 +857,9 @@ function countdown() {
   if (q?.op !== "debt" || busy || paused || !state.players[q.who].human) return;
   const n = Math.min(60, Math.max(0, Math.ceil((q.until - Date.now() - (room ? clockDiff : 0)) / 1000)));
   if ($("seconds")) $("seconds").textContent = n + " 秒";
-  if ($("sale-clock")) $("sale-clock").textContent = n + " 秒后自动变卖";
+  if ($("sale-clock"))
+    $("sale-clock").textContent =
+      n + " 秒后" + (q.funding ? "结束筹款" : state.players[q.who].cash < q.sum ? "自动清偿" : "自动支付");
   if (!n && !room) {
     if (modal.open) modal.close();
     act("auto");
@@ -881,22 +953,14 @@ $("rules").onclick = () =>
   dialog(
     "玩法手册",
     `
-<h3>最后一人获胜</h3>每人从 1,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
-<h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>格子数字是白产单价。灰产每级只需六成价格。每次落在自己的产业可升一级，最高四级。以白产单价为基准，白产各级租金为 50%、110%、175%、250%，灰产基础租金为 65%、135%、210%、300%。建筑地基与屋顶旗帜代表业主，收入格彩旗代表个人起点。服刑期间照收租金。
-<h3>权力与灰产</h3>购买、升级、收购均不消耗权力。灰产从一级到四级分别需要 10、25、40、60 点权力才能建设和正常经营。权力下降时按能保障的最高等级收租，低于 10 点停业。建筑等级保留，权力恢复后自动恢复经营。专项整治造成的降级永久生效。
-<h3>过路费</h3>白产固定收费。灰产按经营等级计算，来客权力低于业主至少 20 点，支付 120%；高出 20 至 39 点，支付一半；高出至少 40 点免租；其余照付。四舍五入到万。停业或本就免租时保留免租待遇。免租仍可收购。
-<h3>先付租，再收购</h3>收购款交给原业主，保留性质、等级。收购灰产不设权力门槛，经营等级按新业主权力计算。价格按当前性质的标准单价 × 等级 × 下表比例计算。每格最多一次交易，玩家不可私下转让。
-` +
-      pair("买方权力差", "白产 / 灰产") +
-      pair("≤ −20", "禁止 / 200%") +
-      pair("−19 至 −1", "200% / 150%") +
-      pair("相等", "180% / 120%") +
-      pair("+1 至 +19", "150% / 100%") +
-      pair("≥ +20", "130% / 60%") +
-      `
-<h3>移动与收入</h3>步行或高铁经过自己的旗帜可选 300 万或 30 权力，正好落在自己起点只领起点奖。其他人的旗帜按普通收入格处理。收入格二选一，10 万对应 1 权力，最高 100。职务仅作展示。高铁 30 万前往下一站，跨起点领奖。飞机 80 万直达其他机场，不领起点奖。两者抵达后不再触发交通。高速免费再掷一枚骰子。直接传送不领奖。
-<h3>监狱与交换</h3>入狱暂停两回合，可付 100 万保释并行动。交换时同时移动，立即解除旧刑期，先结算抽卡者再结算对方，入狱重新计两回合。每回合最多结算 16 次落点。
-<h3>债务清算</h3>现金不足时，60 秒内点击地图上标有「卖」的产业，选择降一级或整块卖出。每级按当前性质标准单价的一半回收。可连续变卖，倒计时不重置，包含离线和暂停时间。自动变卖或超时按整块回收价由低到高处理，卖够即停，尽量保留剩余等级。仍不足或主动认输即出局。认输也优先偿还，剩余产业清空。仅剩一人立刻结束。
+<h3>最后一人获胜</h3>每人从 3,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
+<h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
+<h3>过路费</h3>基础租金为现值的 40%。白产按 100% 加业主权力 × 0.5 个百分点，最高 150%。灰产按 100% 加（业主权力 − 来客权力）× 1.5 个百分点，最低 25%，最高 225%。最终四舍五入到万。服刑期间仍收租，灰产停业时保留免租待遇。点「租金」看自己的应付金额，点地块看各人明细。
+<h3>先付租，再收购</h3>权力严格高于对方才能收购，免租也适用。向原业主支付现值，等级重置为一级，新业主重新选白产或灰产。当次不能再升级。可在收购时变卖普通产业筹资，放弃收购也不退回已卖资产。
+<h3>移动与收入</h3>步行或高铁经过、抵达个人旗帜时固定收入 800 万，再选 500 万或 40 权力，正好抵达不重复领收入格奖励。其他收入格按格内金额或权力二选一。高速免费再掷一枚骰子。直接传送不领奖。
+<h3>交通资产</h3>高铁站售价 600 万，票价 150 万，前往下一站。机场售价 800 万，票价 250 万，直飞不领起点奖。落在无主站点可先购买，再选择是否出发。只在乘坐时付费给出发站业主，无主交给系统，自己的站点免费。抵达不再触发交通。站点不能升级、收购或主动出售，仅在现金不足以偿债时可变卖。
+<h3>监狱与交换</h3>入狱暂停两回合，可付 100 万保释并行动。交换时同时移动，解除旧刑期，先结算抽卡者再结算对方，入狱重新计两回合。每回合最多结算 16 次落点。
+<h3>债务清算</h3>60 秒内点地图上的「可卖」，降一级收回该次升级费的一半，整块卖出收回现值的一半。凑够后仍可继续卖普通产业，点确认才支付。倒计时不重置，包含离线和暂停时间。超时按整块回收价从低到高变卖，够付即停。仍不足或认输即出局，优先清偿，其余资产回收。
 <h3>抽卡即生效</h3>每类卡抽完再洗牌。并列随机，要求权力高低却全员相等时失效。
 ` +
       Object.entries(cards)

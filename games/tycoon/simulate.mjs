@@ -1,8 +1,8 @@
-import { create, step } from "./rules.mjs";
+import { create, step, map, station } from "./rules.mjs";
 import { decide } from "./bot.mjs";
-const games = Number(process.argv[2] || 100);
-const limit = Number(process.argv[3] || 2000);
-for (const count of [2, 3, 4]) {
+const games = Number(process.argv[2] || 100),
+  limit = Number(process.argv[3] || 500);
+for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
   const rounds = [],
     wins = Array(count).fill(0);
   let rents = 0,
@@ -11,26 +11,67 @@ for (const count of [2, 3, 4]) {
     grey = 0,
     buys = 0,
     highWins = 0,
-    highSamples = 0;
+    highSamples = 0,
+    takeovers = 0;
+  const shots = {},
+    exits = {},
+    traffic = { rail: { bought: 0, recovered: 0, revenue: 0 }, air: { bought: 0, recovered: 0, revenue: 0 } };
   for (let i = 0; i < games; i++) {
     const s = create(count, i * 7919 + 438, []);
+    const tickets = {};
     let leader,
-      liquidating = false;
+      lastRound = 0;
     while (s.winner === null && s.round <= limit) {
-      if (s.round === 20 && leader === undefined) {
-        const [first, second] = s.players.filter((p) => !p.out).sort((a, b) => b.power - a.power);
-        leader = first.power > second.power ? first.id : null;
+      if (lastRound !== s.round) {
+        lastRound = s.round;
+        if ([10, 20, 50, 100, 200, 500].includes(lastRound)) {
+          const alive = s.players.filter((p) => !p.out).sort((a, b) => b.power - a.power);
+          if (lastRound === 20) leader = alive[0].power > alive[1].power ? alive[0].id : null;
+          const x = (shots[lastRound] ??= { n: 0, cash: 0, players: 0, lots: 0, maxed: 0 });
+          x.n++;
+          x.players += alive.length;
+          x.cash += alive.reduce((t, p) => t + p.cash, 0);
+          for (const [id, a] of Object.entries(s.lots))
+            if (!station(+id)) {
+              x.lots++;
+              if (a.level === 4) x.maxed++;
+            }
+        }
       }
-      const k = s.prompt ? decide(s) : null;
-      if (k === "grey" || k === "white") buys++;
-      if (k === "grey") grey++;
-      const rent = !s.prompt && s.queue[0]?.rent;
-      const before = liquidating && Object.keys(s.lots).length;
-      if (!step(s, k, 0)) throw Error(JSON.stringify(s.prompt));
-      if (liquidating && before - Object.keys(s.lots).length >= 2) lostSeveral++;
-      liquidating = rent && s.prompt?.op === "debt";
-      if (rent) rents++;
-      if (liquidating) debt++;
+      const q = s.prompt,
+        k = q ? decide(s) : null,
+        job = q ?? s.queue[0];
+      if (k === "grey" || k === "white") {
+        buys++;
+        if (k === "grey") grey++;
+      }
+      if (k === "takeGrey" || k === "takeWhite") takeovers++;
+      const rent = !q && job?.rent,
+        actor = s.players[job?.who];
+      const before = q?.op === "debt" ? Object.keys(s.lots).length : 0,
+        wasOut = actor?.out;
+      if (!step(s, k, 0)) throw Error(JSON.stringify(q));
+      if (rent) {
+        rents++;
+        if (s.prompt?.op === "debt") debt++;
+      }
+      if (before && q.id != null && !q.funding && before - Object.keys(s.lots).length >= 2) lostSeveral++;
+      if (actor && !wasOut && actor.out) {
+        const reason = job.rent || (job.op === "debt" && job.id != null) ? "rent" : "card";
+        exits[reason] = (exits[reason] || 0) + 1;
+      }
+      if (k === "station") {
+        traffic[map[q.id].kind].bought++;
+        tickets[q.id] = 0;
+      }
+      if (s.fx?.ticket && s.lots[q.id] && s.lots[q.id].owner !== q.who) {
+        const x = traffic[q.op],
+          cost = map[q.id].price;
+        const fee = q.op === "rail" ? 150 : 250;
+        x.revenue += fee;
+        tickets[q.id] += fee;
+        if (tickets[q.id] >= cost && tickets[q.id] - fee < cost) x.recovered++;
+      }
     }
     if (s.winner !== null) {
       wins[s.winner]++;
@@ -42,19 +83,25 @@ for (const count of [2, 3, 4]) {
     rounds.push(s.round);
   }
   rounds.sort((a, b) => a - b);
-  console.log({
-    count,
-    games,
-    median: rounds[Math.floor(games / 2)],
-    p90: rounds[Math.floor(games * 0.9)],
-    unfinished: rounds.filter((n) => n > limit).length,
-    wins,
-    rents,
-    debt,
-    lostSeveral,
-    buys,
-    grey,
-    uniquePowerLeaderAtRound20: highSamples,
-    leaderWins: highWins,
-  });
+  console.log(
+    JSON.stringify({
+      count,
+      games,
+      median: rounds[Math.floor(games / 2)],
+      p90: rounds[Math.floor(games * 0.9)],
+      unfinished: rounds.filter((n) => n > limit).length,
+      wins,
+      rents,
+      debt,
+      lostSeveral,
+      buys,
+      grey,
+      highSamples,
+      highWins,
+      takeovers,
+      exits,
+      shots,
+      traffic,
+    }),
+  );
 }
