@@ -30,6 +30,30 @@ test("seating, permissions and hidden data", () => {
   for (const key of ["seed", "queue", "decks"]) assert.ok(!(key in r.match.state));
   assert.ok(!JSON.stringify(r).includes(room.people[0].token));
 });
+test("联机收购重算价格，两端同步分账，拒绝余额不足和重复提交", () => {
+  const { room, online, send } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state;
+  s.lots[3] = { owner: 1, grey: false, level: 1 };
+  s.players[1].power = 100;
+  s.players[0].cash = 599;
+  s.prompt = { op: "acquire", who: 0, id: 3 };
+  const action = { type: "play", revision: s.revision, key: "takeGrey", cost: 1 };
+  assert.ok(send(0, action));
+  assert.equal(s.players[0].cash, 599);
+  assert.equal(s.lots[3].owner, 1);
+  s.players[0].cash = 600;
+  assert.equal(send(0, action), null);
+  assert.ok(send(0, action));
+  for (const id of ["0", "1"]) {
+    const state = view(room, id, online).match.state;
+    assert.deepEqual(
+      state.players.map((p) => p.cash),
+      [0, 4000],
+    );
+    assert.deepEqual(state.lots[3], { owner: 0, grey: true, level: 1 });
+  }
+});
 test("server controls full match, rejects illegal, stale and out of turn actions; restart clears state", () => {
   for (const count of [2, 3, 4]) {
     const { room, send } = setup(count);

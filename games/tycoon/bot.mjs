@@ -4,11 +4,11 @@ import {
   map,
   choices,
   owned,
-  value,
+  quote,
   toll,
   multiplier,
   proceeds,
-} from "./rules.mjs?v=6";
+} from "./rules.mjs?v=7";
 
 export function decide(s) {
   const { who, op, id, funding } = s.prompt,
@@ -36,22 +36,26 @@ export function decide(s) {
     case "acquire": {
       const key = preferGrey ? "takeGrey" : "takeWhite";
       if (s.prompt.raised) return affordable(key, 100) ? key : "skip";
-      // Rebuilding an expensive rival tower is rarely worth draining the reserve.
-      if ((a.level === 1 || (s.players[a.owner].cash > 3000 && p.cash > 5000)) && affordable(key)) return key;
+      const cost = quote(s, id, p),
+        seller = s.players[a.owner];
+      // Paying a fee or losing upgrades on reset is only worth it with a cash cushion.
+      if (cost > map[id].price && p.cash - cost < Math.max(2000, seller.cash)) return "skip";
+      if ((a.level === 1 || (seller.cash > 3000 && p.cash > 5000)) && affordable(key)) return key;
       if (
         find("fund") &&
         a.level === 1 &&
-        p.cash < map[id].price &&
+        p.cash < cost &&
         p.cash > reserve * 0.6 &&
-        owned(s, p).some((t) => t.price <= 200 && p.cash + proceeds(s, t.id) >= map[id].price + 100)
+        owned(s, p).some((t) => t.price <= 200 && p.cash + proceeds(s, t.id) >= cost + 100)
       )
         return "fund";
       return "skip";
     }
     case "debt": {
       if (!funding) return find("confirm") ? "confirm" : "auto";
-      if (p.cash >= value(id, a) + 100) return "confirm";
-      const t = owned(s, p).find((t) => t.price <= 200 && p.cash + proceeds(s, t.id) >= value(id, a) + 100);
+      const target = quote(s, id, p) + 100;
+      if (p.cash >= target) return "confirm";
+      const t = owned(s, p).find((t) => t.price <= 200 && p.cash + proceeds(s, t.id) >= target);
       return t ? "sell:" + t.id : "confirm";
     }
     case "bail":

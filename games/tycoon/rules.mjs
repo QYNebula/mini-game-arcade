@@ -80,9 +80,18 @@ export function toll(s, id, visitor) {
   const sum = frozen || owner.id === visitor.id ? 0 : Math.round((base * pct) / 100);
   return { base, pct, sum, frozen, due: visitor.shield ? 0 : sum };
 }
+// The previous owner receives the current value. Only the buyer pays the surcharge.
+export function acquisition(s, id, buyer) {
+  const lot = s.lots[id];
+  if (!lot || map[id]?.kind !== "lot" || lot.owner === buyer.id) return null;
+  const owner = s.players[lot.owner];
+  const rate = buyer.power > owner.power ? 100 : buyer.power === owner.power ? 110 : 120;
+  const base = value(id, lot);
+  const total = Math.round((base * rate) / 100);
+  return { rate, base, fee: total - base, total };
+}
 export function quote(s, id, p) {
-  const a = s.lots[id];
-  return a && !station(id) && p.power > s.players[a.owner].power ? value(id, a) : null;
+  return acquisition(s, id, p)?.total ?? null;
 }
 export const holdings = (s, p) => map.filter((t) => s.lots[t.id]?.owner === p.id);
 // Ordinary industries exclude stations, even when a station has an owner.
@@ -464,26 +473,15 @@ function tile(s, p, t) {
         else log(s, t.name + "已满级");
       } else {
         const owner = s.players[a.owner],
-          { frozen, base, pct, sum, due } = toll(s, t.id, p);
+          { frozen, sum, due } = toll(s, t.id, p);
         const shield = sum > 0 && p.shield;
         if (shield) p.shield = false;
-        if (quote(s, t.id, p) != null) push(s, job("acquire", p, { id: t.id }));
-        const detail =
-          (a.grey ? "灰产" : "白产") +
-          a.level +
-          " 级 · 业主 " +
-          owner.name +
-          " 权力 " +
-          owner.power +
-          (a.grey ? "，来客 " + p.power + "，差 " + (owner.power - p.power) : "") +
-          "。" +
-          base +
-          " 万 × " +
-          pct +
-          "% = " +
-          Math.round((base * pct) / 100) +
-          " 万" +
-          (frozen ? "，巡视停业免租" : shield ? "，使用免租待遇" : "");
+        push(s, job("acquire", p, { id: t.id }));
+        const detail = frozen
+          ? "巡视停业，本次免租"
+          : shield
+            ? "已使用一次免租待遇"
+            : "收购价 " + quote(s, t.id, p) + " 万";
         const title =
           t.name +
           " · " +
@@ -656,8 +654,12 @@ function transition(s, key, now) {
         ask(s, "debt", p, { id: q.id, funding: true, sum: 0, until: now + 60000 });
         break;
       }
+      let receipt = "";
       if (q.op === "acquire") {
-        s.players[a.owner].cash += c.cost;
+        const { base, fee } = acquisition(s, q.id, p);
+        const seller = s.players[a.owner];
+        seller.cash += base;
+        receipt = "，" + seller.name + "收取 " + base + " 万" + (fee ? "，系统收取 " + fee + " 万" : "");
         s.lots[q.id] = { owner: p.id, grey: key === "takeGrey", level: 1 };
       } else if (key === "up") a.level++;
       else s.lots[q.id] = { owner: p.id, grey: key === "grey", level: 1 };
@@ -673,7 +675,8 @@ function transition(s, key, now) {
           "（" +
           (s.lots[q.id].grey ? "灰产" : "白产") +
           s.lots[q.id].level +
-          "级）",
+          "级）" +
+          receipt,
       );
       break;
     }

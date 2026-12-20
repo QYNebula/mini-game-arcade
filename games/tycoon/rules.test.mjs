@@ -172,9 +172,63 @@ test("白产按绝对权力，灰产按差值，预览和扣款一致", () => {
       next(s);
       assert.equal(guest.cash, 3500 - due);
       assert.equal(owner.cash, 3500 + due);
-      assert.equal(quote(s, 1, guest), power > 41 ? 300 : null);
-      assert.equal(s.queue.length, power > 41 ? 1 : 0);
+      assert.equal(quote(s, 1, guest), power > 41 ? 300 : power === 41 ? 330 : 360);
+      assert.equal(s.queue.length, 1);
     }
+});
+test("三档收购先付租，原业主只收含升级费的现值，差额从流通现金扣除", () => {
+  for (const [power, cost] of [
+    [42, 300],
+    [41, 330],
+    [40, 360],
+  ]) {
+    const s = fixture(2),
+      [buyer, owner] = s.players;
+    owner.power = 41;
+    buyer.power = power;
+    s.lots[1] = { owner: 1, grey: true, level: 2 };
+    assert.equal(quote(s, 1, owner), null);
+    const due = toll(s, 1, buyer).due;
+    buyer.cash = due + cost;
+    land(s, 1);
+    next(s);
+    next(s);
+    assert.equal(buyer.cash, cost);
+    assert.equal(owner.cash, 3500 + due);
+    next(s, "takeWhite");
+    assert.equal(buyer.cash, 0);
+    assert.equal(owner.cash, 3500 + due + 300);
+    assert.deepEqual(s.lots[1], { owner: 0, grey: false, level: 1 });
+  }
+});
+test("低权玩家免租后仍按加价筹款，足额才可成交", () => {
+  const s = fixture(2),
+    [buyer, owner] = s.players;
+  owner.power = 80;
+  buyer.shield = true;
+  buyer.cash = 500;
+  s.lots[1] = { owner: 0, level: 1, grey: true };
+  s.lots[3] = { owner: 1, level: 1, grey: false };
+  land(s, 3);
+  next(s);
+  assert.equal(step(s, "takeWhite", 0), false);
+  next(s, "fund");
+  next(s, "sell:1");
+  next(s, "confirm");
+  next(s, "takeGrey");
+  assert.equal(buyer.cash, 0);
+  assert.equal(owner.cash, 4000);
+  assert.equal(quote(s, 3, owner), 500);
+});
+test("电脑手头紧时不加价，宽裕时可向高权业主收购", () => {
+  const s = fixture(2);
+  s.lots[3] = { owner: 1, level: 1, grey: false };
+  s.players[1].power = 50;
+  s.prompt = { op: "acquire", id: 3, who: 0 };
+  s.players[0].cash = 1000;
+  assert.equal(decide(s), "skip");
+  s.players[0].cash = 5000;
+  assert.equal(decide(s), "takeWhite");
 });
 test("停业保留免租，免租后仍可收购", () => {
   const s = fixture(),

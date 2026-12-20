@@ -540,6 +540,25 @@ dialog .line {
   padding: 7px 0;
   border-bottom: 1px solid var(--rule);
 }
+#music[aria-pressed="true"] {
+  color: #ffdb89;
+}
+.property {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.property summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+@media (max-width: 365px) {
+  .top .brand #seal {
+    display: none;
+  }
+  .top nav {
+    gap: 6px;
+  }
+}
 #toast {
   position: fixed;
   bottom: 18px;
