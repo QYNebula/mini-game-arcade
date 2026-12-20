@@ -126,7 +126,7 @@ export function initModels(canvas, onLoss) {
       `
  attribute vec3 pos,rgb;
  uniform vec2 center,scale,origin,yaw,tilt;
- uniform float lift;
+ uniform float lift,brightness;
  varying vec3 color;
  void main(){
   vec2 xy=pos.xy+origin;
@@ -134,7 +134,7 @@ export function initModels(canvas, onLoss) {
   float h=pos.z*lift;
   vec2 p=vec2(dot(xy,vec2(yaw.x,-yaw.y)),depth*tilt.x-h*tilt.y);
   gl_Position=vec4(center+p*scale,-(depth*tilt.y+h*tilt.x)/32.,1.);
-  color=rgb*(.89+.11*min(1.,pos.z*3.));
+  color=brightness*rgb*(.89+.11*min(1.,pos.z*3.));
  }`,
     ),
   );
@@ -153,7 +153,9 @@ export function initModels(canvas, onLoss) {
   g.useProgram(program);
   g.enable(g.DEPTH_TEST);
   const loc = (k) => g.getUniformLocation(program, k);
-  const u = Object.fromEntries(["center", "scale", "origin", "yaw", "tilt", "lift"].map((k) => [k, loc(k)]));
+  const u = Object.fromEntries(
+    ["center", "scale", "origin", "yaw", "tilt", "lift", "brightness"].map((k) => [k, loc(k)]),
+  );
   const models = Array.from({ length: 32 }, (_, i) => model(i >> 3, !!(i & 4), (i % 4) + 1));
   const buffer = g.createBuffer();
   g.bindBuffer(g.ARRAY_BUFFER, buffer);
@@ -187,9 +189,10 @@ export function initModels(canvas, onLoss) {
     g.uniform2f(u.scale, (2 * size) / w, (-2 * size) / h);
     g.uniform2f(u.yaw, Math.cos(angle), Math.sin(angle));
     g.uniform2f(u.tilt, Math.cos(tilt), Math.sin(tilt));
-    for (const { x, y, index, lift = 1 } of items) {
+    for (const { x, y, index, lift = 1, brightness = 1 } of items) {
       g.uniform2f(u.origin, x, y);
       g.uniform1f(u.lift, lift);
+      g.uniform1f(u.brightness, brightness);
       g.drawArrays(g.TRIANGLES, ...ranges[index]);
     }
   }

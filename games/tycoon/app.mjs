@@ -1,7 +1,16 @@
-import { network, tabs, lobby, roomMenu } from "./online.mjs?v=5";
-import { timing } from "./timing.mjs?v=5";
-import { startCamera, coords, prepare, sync, motion, resetCamera } from "./camera.mjs?v=5";
-import { modelIndex } from "./buildings.mjs?v=2";
+import { network, tabs, lobby, roomMenu } from "./online.mjs?v=6";
+import { timing } from "./timing.mjs?v=6";
+import {
+  startCamera,
+  coords,
+  prepare,
+  sync,
+  motion,
+  resetCamera,
+  focusModels,
+  showRegions,
+} from "./camera.mjs?v=6";
+import { modelIndex } from "./buildings.mjs?v=6";
 import {
   map,
   homes,
@@ -23,10 +32,11 @@ import {
   toll,
   worth,
   cards,
+  cardCode,
   profiles,
   assetCost,
-} from "./rules.mjs?v=5";
-import { decide } from "./bot.mjs?v=5";
+} from "./rules.mjs?v=6";
+import { decide } from "./bot.mjs?v=6";
 import { icon, seal, marker, terminal, special, colors, districts, house, die } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 const key = "tycoon";
@@ -91,6 +101,8 @@ function reset() {
   busy = paused = false;
   $("airspace").replaceChildren();
   resetCamera();
+  $("view").classList.remove("city-card");
+  chooseCity(null);
 }
 function setup() {
   reset();
@@ -177,6 +189,81 @@ function tileBody(t, a) {
     "</span></div>"
   );
 }
+// The board, card effects and property dialog all use the same district index.
+let chosenCity = null;
+function applyCityFocus(ids = [], sites = []) {
+  const selected = new Set(ids);
+  for (const t of map) {
+    const cell = $("tile" + t.id);
+    cell.classList.toggle("city-on", selected.has(t.d));
+    cell.classList.toggle("city-off", selected.size > 0 && !selected.has(t.d));
+    cell.classList.toggle("card-site", sites.includes(t.id));
+  }
+  for (const button of $("labels").children) {
+    const i = +button.dataset.district;
+    button.setAttribute("aria-pressed", String(selected.has(i)));
+    $("band" + i).classList.toggle("focused", selected.has(i));
+  }
+  focusModels(selected, sites);
+}
+function chooseCity(i) {
+  chosenCity = i;
+  applyCityFocus(i == null ? [] : [i]);
+}
+function cityMap() {
+  const bands = cities.map(() => []);
+  const borders = [];
+  // SVG coordinates follow the 23-by-15 board, including corners shared by two edges.
+  for (const t of map) {
+    const [x, y] = coords(t.id);
+    const band = bands[t.d];
+    if (x === 0 || x === 22)
+      band.push("M" + (x === 0 ? 1 : 22) + " " + Math.max(1, y) + "V" + Math.min(y + 1, 14));
+    if (y === 0 || y === 14)
+      band.push("M" + Math.max(1, x) + " " + (y === 0 ? 1 : 14) + "H" + Math.min(x + 1, 22));
+    const prev = map[(t.id + map.length - 1) % map.length];
+    if (prev.d !== t.d) {
+      const [u, v] = coords(prev.id);
+      borders.push(x === u ? "M" + x + " " + Math.max(y, v) + "h1" : "M" + Math.max(x, u) + " " + y + "v1");
+    }
+  }
+  $("board").insertAdjacentHTML(
+    "beforeend",
+    '<svg class="city-lines" viewBox="0 0 23 15" aria-hidden="true">' +
+      bands
+        .map(
+          (parts, i) => '<path id="band' + i + '" stroke="' + districts[i] + '" d="' + parts.join("") + '"/>',
+        )
+        .join("") +
+      '<path class="divider" d="' +
+      borders.join("") +
+      '"/></svg>',
+  );
+  cities.forEach((name, i) => {
+    const cells = map.filter((t) => t.d === i);
+    const b = document.createElement("button");
+    b.dataset.district = i;
+    b.dataset.anchor = cells[Math.floor((cells.length - 1) / 2)].id;
+    b.style.setProperty("--district", districts[i]);
+    b.innerHTML = name + "<span>市</span>";
+    b.setAttribute("aria-label", name + "市");
+    b.title = name + "市 · " + cells[0].id + "–" + cells.at(-1).id + " 格";
+    b.setAttribute("aria-pressed", "false");
+    b.onclick = () => {
+      if (seller() == null && !$("view").classList.contains("city-card"))
+        chooseCity(chosenCity === i ? null : i);
+    };
+    $("labels").append(b);
+  });
+  $("view").addEventListener("click", (e) => {
+    if (
+      chosenCity != null &&
+      !e.target.closest("button,.event") &&
+      !$("view").classList.contains("city-card")
+    )
+      chooseCity(null);
+  });
+}
 function buildMap() {
   $("seal").innerHTML = seal;
   $("map-title").innerHTML = icon("map") + "汉东省全图";
@@ -192,23 +279,14 @@ function buildMap() {
         "</span>",
     )
     .join("");
-  $("labels").innerHTML = [
-    [14, 24],
-    [45, 21],
-    [80, 23],
-    [83, 76],
-    [51, 74],
-    [15, 75],
-  ]
-    .map(([x, y], i) => '<span style="left:' + x + "%;top:" + y + '%">' + cities[i] + "市</span>")
-    .join("");
   for (const t of map) {
     const [x, y] = coords(t.id);
     const cell = document.createElement("button");
     cell.id = "tile" + t.id;
     cell.className = "tile " + t.kind;
     cell.style.gridArea = y + 1 + "/" + (x + 1);
-    cell.title = t.id + " · " + t.name;
+    cell.title = t.id + " · " + t.city + "市 · " + t.name;
+    cell.dataset.district = t.d;
     cell.setAttribute("aria-label", cell.title);
     cell.onclick = () => inspect(t);
     if (["rail", "air"].includes(t.kind)) {
@@ -228,6 +306,7 @@ function buildMap() {
     }
     $("track").append(cell);
   }
+  cityMap();
 }
 function seller() {
   const q = state?.prompt;
@@ -264,6 +343,7 @@ function board() {
       viewer.name +
       " · 万　<b class='mine'>自有</b> <b class='free'>免</b> <b class='low'>低于现金30%</b> <b class='mid'>可付</b> <b class='high'>不足</b>";
 
+  if (selling != null && chosenCity != null) chooseCity(null);
   $("board").classList.toggle("selling", selling != null);
   for (const t of map) {
     const a = (state?.lots ?? preview)[t.id],
@@ -771,9 +851,29 @@ async function animate(fx) {
   }
   if (fx.card) {
     beep(880, 0.18);
-    await show(kinds[fx.type] + "卡 · " + state.players[fx.who].name, fx.card, fx.detail, timing.card);
-    if (token !== generation) return;
-    await show(fx.card, "判定结果", fx.result, timing.result);
+    const regional = fx.cityIds?.length > 0;
+    const restore = regional ? showRegions() : null;
+    const targets = regional || fx.sites?.length;
+    if (targets) {
+      $("view").classList.add("city-card");
+      applyCityFocus(fx.cityIds, fx.sites);
+    }
+    try {
+      await show(
+        kinds[fx.type] + "卡 " + (fx.code ?? "") + " · " + state.players[fx.who].name,
+        fx.card,
+        fx.detail,
+        timing.card,
+      );
+      if (token !== generation) return;
+      await show(fx.card, "判定结果", fx.result, timing.result);
+    } finally {
+      if (token === generation && targets) {
+        $("view").classList.remove("city-card");
+        applyCityFocus(chosenCity == null ? [] : [chosenCity]);
+        restore?.();
+      }
+    }
     if (token !== generation) return;
   }
   if (["notice", "bankrupt", "rent"].includes(fx.kind)) {
@@ -954,22 +1054,25 @@ $("rules").onclick = () =>
     "玩法手册",
     `
 <h3>最后一人获胜</h3>每人从 3,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
-<h3>查看地图</h3>小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
+<h3>查看地图</h3>全图分六市，每市 12 格，金线分界。点城市铭牌查看范围，再点一次或点空白取消。城市牌判定期间自动展示范围，结束后恢复视角。小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
 <h3>过路费</h3>基础租金为现值的 40%。白产按 100% 加业主权力 × 0.5 个百分点，最高 150%。灰产按 100% 加（业主权力 − 来客权力）× 1.5 个百分点，最低 25%，最高 225%。最终四舍五入到万。服刑期间仍收租，灰产停业时保留免租待遇。点「租金」看自己的应付金额，点地块看各人明细。
 <h3>先付租，再收购</h3>权力严格高于对方才能收购，免租也适用。向原业主支付现值，等级重置为一级，新业主重新选白产或灰产。当次不能再升级。可在收购时变卖普通产业筹资，放弃收购也不退回已卖资产。
 <h3>移动与收入</h3>步行或高铁经过、抵达个人旗帜时固定收入 800 万，再选 500 万或 40 权力，正好抵达不重复领收入格奖励。其他收入格按格内金额或权力二选一。高速免费再掷一枚骰子。直接传送不领奖。
 <h3>交通资产</h3>高铁站售价 600 万，票价 150 万，前往下一站。机场售价 800 万，票价 250 万，直飞不领起点奖。落在无主站点可先购买，再选择是否出发。只在乘坐时付费给出发站业主，无主交给系统，自己的站点免费。抵达不再触发交通。站点不能升级、收购或主动出售，仅在现金不足以偿债时可变卖。
 <h3>监狱与交换</h3>入狱暂停两回合，可付 100 万保释并行动。交换时同时移动，解除旧刑期，先结算抽卡者再结算对方，入狱重新计两回合。每回合最多结算 16 次落点。
 <h3>债务清算</h3>60 秒内点地图上的「可卖」，降一级收回该次升级费的一半，整块卖出收回现值的一半。凑够后仍可继续卖普通产业，点确认才支付。倒计时不重置，包含离线和暂停时间。超时按整块回收价从低到高变卖，够付即停。仍不足或认输即出局，优先清偿，其余资产回收。
-<h3>抽卡即生效</h3>每类卡抽完再洗牌。并列随机，要求权力高低却全员相等时失效。
+<h3>抽卡即生效</h3>机会、命运各 50 张，分开洗牌，抽完再洗。无效也消耗一张。按抽卡时状态判定，其他玩家包含服刑者，出局者不参与。目标并列随机取一。金额、权力四舍五入取整数。普通产业不含交通资产，免费升级计入现值，降级不退款。卡牌传送及交换不领起点奖励。
 ` +
       Object.entries(cards)
         .map(
           ([k, list]) =>
-            "<h3>" +
-            kinds[k] +
-            "卡</h3>" +
-            list.map(([n, t]) => '<div class="entry"><b>' + n + "</b> · " + t + "</div>").join(""),
+            `<details class="card-list"><summary>${kinds[k]}卡 · ${list.length} 张</summary>` +
+            list
+              .map(
+                ([n, t], i) => '<div class="entry"><b>' + cardCode(k, i) + " " + n + "</b> · " + t + "</div>",
+              )
+              .join("") +
+            "</details>",
         )
         .join(""),
   );

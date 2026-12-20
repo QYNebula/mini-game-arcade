@@ -142,7 +142,7 @@ test("bot waits until dice, movement and card result finish", () => {
   s.order = [0, 1];
   s.players[0].pos = 0;
   s.queue = [{ op: "walk", who: 0, steps: 2 }];
-  s.decks.good = [4];
+  s.decks.good = [10];
   room.seats[1] = { kind: "computer" };
   const effects = [];
   assert.equal(
@@ -188,4 +188,38 @@ test("server keeps manual sales open past solvency and settles once on timeout b
   assert.equal(s.players[1].cash, 3780);
   assert.equal(s.players[0].cash, 470);
   assert.ok(s.lots[6]);
+});
+test("room broadcasts one city and affected streets to both seats without exposing draw piles", () => {
+  const { room, send, online } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state,
+    effects = [];
+  s.prompt = { op: "buy", who: 0, id: 1 };
+  s.players[0].pos = 8;
+  s.lots = {
+    13: { owner: 0, level: 3, grey: true },
+    15: { owner: 0, level: 2, grey: false },
+    17: { owner: 1, level: 2, grey: true },
+  };
+  s.queue = [{ op: "land", who: 0, id: 8 }];
+  s.decks.fate = [25];
+  assert.equal(
+    update(
+      room,
+      "0",
+      { type: "play", key: "skip", match: room.match.id, revision: s.revision },
+      online,
+      1000,
+      effects,
+    ),
+    null,
+  );
+  for (const seat of ["0", "1"]) {
+    const m = view(room, seat, online, effects).match;
+    assert.equal(m.effects[0].code, "M26");
+    assert.deepEqual(m.effects[0].cityIds, [1]);
+    assert.deepEqual(m.effects[0].sites, [13, 15]);
+    assert.equal(m.state.lots[17].level, 2);
+    assert.ok(!("decks" in m.state));
+  }
 });

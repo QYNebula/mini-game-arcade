@@ -36,12 +36,12 @@ test("组织协调先判抽卡人入狱，再让原服刑者触发机会格", ()
   b.pos = 22;
   b.jail = 1;
   b.cash = 4000;
-  s.decks.good = [0];
+  s.decks.good = [42];
   land(s, 2);
   assert.deepEqual([a.pos, b.pos, b.jail], [22, 2, 0]);
   next(s);
   assert.equal(a.jail, 2);
-  s.decks.good = [4];
+  s.decks.good = [10];
   next(s);
   assert.equal(b.power, 15);
   next(s);
@@ -50,17 +50,17 @@ test("组织协调先判抽卡人入狱，再让原服刑者触发机会格", ()
 test("交换后先让主动方选收入，再处理被动方抽卡", () => {
   const s = fixture(2);
   s.players[1].pos = 4;
-  s.decks.good = [0];
+  s.decks.good = [42];
   land(s, 2);
   next(s);
   assert.equal(s.prompt.op, "income");
   assert.equal(s.queue[0].who, 1);
   next(s, "cash");
-  s.decks.good = [5];
+  s.decks.good = [0];
   next(s);
   assert.deepEqual(
     s.players.map((p) => p.cash),
-    [4000, 3600],
+    [4000, 3800],
   );
 });
 test("高铁跨起点领一次，飞机跨起点不领，不连续乘车", () => {
@@ -269,35 +269,6 @@ test("站点购入后免费出行，其他玩家出发才付票款，不能收�
     assert.equal(s.queue.length, 0);
   }
 });
-test("卡牌展示实际对象、权力变化、未触发原因和支付对象", () => {
-  const s = fixture(),
-    [a, b, c] = s.players;
-  s.decks.fate = [11];
-  land(s, 8);
-  assert.match(s.fx.result, /未达 80/);
-  a.power = 85;
-  s.decks.fate = [11];
-  land(s, 8);
-  assert.match(s.fx.result, /85.*55/);
-  s.lots[1] = { owner: 1, grey: true, level: 1 };
-  s.lots[3] = { owner: 2, grey: false, level: 2 };
-  s.decks.fate = [10];
-  land(s, 8);
-  assert.ok(s.fx.result.includes(b.name + "应付 80 万 给" + a.name));
-  next(s);
-  assert.equal(b.cash, 3420);
-  assert.equal(a.cash, 3580);
-  s.decks.good = [8];
-  land(s, 2);
-  assert.equal(c.power, 15);
-  s.decks.good = [7];
-  land(s, 2);
-  assert.match(s.fx.result, /没有白产/);
-  s.lots[3].owner = 0;
-  s.decks.good = [7];
-  land(s, 2);
-  assert.equal(a.cash, 3610);
-});
 test("长局可在任一步保存续玩，随机结果一致，出局玩家不持有产业", () => {
   for (const n of [2, 3, 4]) {
     const s = create(n, 12345, []);
@@ -380,4 +351,163 @@ test("电脑收购筹款后按计划完成交易，不会套用买入前的现�
   }
   assert.equal(s.players[0].cash, 250);
   assert.equal(s.lots[3].owner, 0);
+});
+
+function drawCard(s, code, id = code[0] === "J" ? 2 : 8) {
+  const pool = code[0] === "J" ? "good" : "fate";
+  s.decks[pool] = [Number(code.slice(1)) - 1];
+  land(s, id);
+  assert.equal(s.fx.code, code);
+  assert.ok(s.fx.result, code);
+  return s.fx;
+}
+test("每个牌池独立无放回抽取，每张牌在空资产及多资产环境下均可重放", () => {
+  for (const pool of ["good", "fate"]) {
+    const s = fixture(4),
+      id = pool === "good" ? 2 : 8;
+    const seen = new Set();
+    for (let i = 0; i < 50; i++) {
+      const t = fixture(4);
+      t.decks = s.decks;
+      land(t, id);
+      seen.add(t.fx.code);
+      assert.ok(t.fx.result);
+      assert.equal(t.decks[pool].length, 49 - i);
+      assert.equal(t.decks[pool === "good" ? "fate" : "good"].length, 0);
+      const a = fixture(4);
+      a.players[0].power = 130;
+      a.players[1].power = 150;
+      a.players[2].out = true;
+      a.lots = {
+        1: { owner: 0, level: 2, grey: true },
+        3: { owner: 0, level: 3, grey: true },
+        5: { owner: 0, level: 1, grey: true },
+        7: { owner: 0, level: 4, grey: false },
+        6: { owner: 0, level: 1 },
+        12: { owner: 0, level: 1 },
+        18: { owner: 1, level: 1 },
+        9: { owner: 1, level: 1, grey: true },
+      };
+      const b = structuredClone(a);
+      drawCard(a, t.fx.code);
+      drawCard(b, t.fx.code);
+      assert.deepEqual(a, b);
+      assert.equal(a.players[2].cash, 3500);
+      assert.equal(a.players[2].power, 0);
+      assert.ok(
+        a.players.every((x) => Number.isSafeInteger(x.cash) && Number.isSafeInteger(x.power) && x.power >= 0),
+      );
+      assert.ok(Object.values(a.lots).every((x) => x.level >= 1 && x.level <= 4));
+      assert.equal(a.lots[6].level, 1);
+      assert.equal(a.lots[12].level, 1);
+    }
+    assert.equal(seen.size, 50);
+    land(s, id);
+    assert.equal(s.decks[pool].length, 49);
+  }
+});
+test("旧局只重洗历史牌堆，不重置资产、现金、对局进度", () => {
+  const s = fixture();
+  delete s.deckEdition;
+  s.decks = { good: [3, 4], fate: [1, 2] };
+  s.lots[1] = { owner: 0, level: 2, grey: true };
+  s.players[0].cash = 789;
+  s.round = 29;
+  land(s, 2);
+  assert.equal(s.decks.good.length, 49);
+  assert.equal(s.decks.fate.length, 0);
+  assert.equal(s.round, 29);
+  assert.equal(s.lots[1].owner, 0);
+  assert.ok(s.players[0].cash >= 789);
+});
+test("城市判定按地块归属分组，不把站点或他人产业算进来", () => {
+  const s = fixture();
+  s.lots = {
+    1: { owner: 0, level: 2 },
+    3: { owner: 0, level: 3 },
+    5: { owner: 0, level: 4 },
+    6: { owner: 0, level: 1 },
+    7: { owner: 1, level: 2 },
+    13: { owner: 0, level: 1 },
+    25: { owner: 0, level: 4 },
+  };
+  assert.deepEqual(drawCard(s, "J05").cityIds, [0]);
+  assert.equal(s.players[0].cash, 3650);
+  assert.deepEqual(drawCard(s, "J06").cityIds, [0, 1, 2]);
+  assert.equal(s.players[0].cash, 3830);
+  assert.deepEqual(drawCard(s, "J24").sites, [1]);
+  assert.equal(s.lots[1].level, 3);
+  assert.deepEqual(drawCard(s, "J42").cityIds, [0]);
+  assert.equal(s.players[0].cash, 4130);
+  assert.deepEqual(drawCard(s, "M05").cityIds, [1, 2]);
+  assert.equal(s.queue[0].sum, 80);
+  next(s);
+  delete s.lots[25];
+  const fx = drawCard(s, "M26");
+  assert.deepEqual(fx.cityIds, [0]);
+  assert.deepEqual(fx.sites, [1, 3, 5]);
+  assert.deepEqual(
+    [1, 3, 5, 6, 7, 13].map((id) => s.lots[id].level),
+    [2, 2, 3, 1, 2, 1],
+  );
+  assert.match(fx.result, /林州/);
+});
+test("赠地不覆盖已有资产，赠产给严格更高者并保留灰产性质", () => {
+  const s = fixture();
+  const a = drawCard(s, "J26").sites[0],
+    b = drawCard(s, "J27").sites[0];
+  assert.notEqual(a, b);
+  assert.ok(map[a].price <= 200 && map[b].price <= 300);
+  assert.deepEqual(s.lots[a], { owner: 0, level: 1, grey: false });
+  assert.deepEqual(s.lots[b], { owner: 0, level: 1, grey: true });
+  assert.match(drawCard(s, "M48").result, /没有权力严格更高/);
+  s.players[2].power = 1;
+  s.players[2].jail = 2;
+  drawCard(s, "M48");
+  assert.deepEqual(s.lots[b], { owner: 2, level: 1, grey: true });
+});
+test("同格不换位，传送到个人起点不另领奖，入狱判定停两回合", () => {
+  const s = fixture(2);
+  s.players[1].pos = 2;
+  assert.match(drawCard(s, "J43").result, /不交换/);
+  assert.equal(s.queue.length, 0);
+  s.players[0].home = 4;
+  drawCard(s, "J32");
+  next(s);
+  assert.equal(s.prompt.op, "income");
+  assert.ok(!s.prompt.bonus);
+  next(s, "cash");
+  assert.equal(s.players[0].cash, 3500 + map[4].cash);
+  for (const code of ["M36", "M37", "M38"]) {
+    const t = fixture();
+    t.players[0].power = 80;
+    t.lots[1] = { level: 1, grey: true, owner: 0 };
+    drawCard(t, code);
+    next(t);
+    assert.equal(t.players[0].pos, 22);
+    assert.equal(t.players[0].jail, 2);
+  }
+});
+test("发放前统计最低现金、百分比四舍五入、支付不足走清算", () => {
+  const s = fixture();
+  const [a, b] = s.players;
+  b.cash = 3400;
+  drawCard(s, "J50");
+  assert.equal(a.cash, 3600);
+  assert.equal(b.cash, 3700);
+  a.power = 85;
+  assert.match(drawCard(s, "M12").result, /85 → 59/);
+  a.shield = true;
+  assert.match(drawCard(s, "M39").result, /失去免租/);
+  a.cash = 30;
+  s.lots[1] = { owner: 0, level: 4, grey: true };
+  b.power = 60;
+  drawCard(s, "M46");
+  assert.match(s.fx.result, /应付 200 万/);
+  next(s);
+  assert.equal(s.prompt.op, "debt");
+  next(s, "sell:1");
+  next(s, "confirm");
+  assert.equal(b.cash, 3900);
+  assert.equal(a.cash, 180);
 });

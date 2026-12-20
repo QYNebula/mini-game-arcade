@@ -42,7 +42,7 @@
         display: none;
       }
     </style>
-    <link rel="preload" href="style.css?v=5" as="style" />
+    <link rel="preload" href="style.css?v=6" as="style" />
   </head>
   <body>
     <section id="launch">
@@ -85,11 +85,11 @@
           <div id="board">
             <div class="scenery">
               <img id="region" src="region.png" alt="汉东省城市与交通图" draggable="false" />
-              <div id="labels"></div>
             </div>
             <div id="track"></div>
           </div>
           <canvas id="models" hidden></canvas>
+          <div id="labels"></div>
           <div id="pins"></div>
           <div id="airspace" aria-live="polite"></div>
           <div id="rent-key" hidden></div>
@@ -120,7 +120,7 @@
         const stylesheet = new Promise((resolve, reject) => {
           const link = document.createElement("link");
           link.rel = "stylesheet";
-          link.href = "style.css?v=5";
+          link.href = "style.css?v=6";
           link.onload = resolve;
           link.onerror = reject;
           document.head.append(link);
@@ -139,7 +139,7 @@
         let n = 0;
         const tasks = [
           loadScript,
-          import("./app.mjs?v=5"),
+          import("./app.mjs?v=6"),
           stylesheet,
           atlas.decode(),
           document.getElementById("region").decode(),

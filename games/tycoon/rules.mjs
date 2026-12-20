@@ -1,3 +1,7 @@
+import { cards } from "./cards.mjs?v=6";
+export { cards };
+const deckEdition = 2;
+export const cardCode = (type, i) => (type === "good" ? "J" : "M") + String(i + 1).padStart(2, "0");
 // Amounts are whole 万元. Only the caller supplies wall time. All randomness
 // and queued work are part of the snapshot, so resuming never rolls twice.
 export const cities = ["林州", "京州", "吕州", "岩台", "端州", "平州"];
@@ -81,7 +85,7 @@ export function quote(s, id, p) {
   return a && !station(id) && p.power > s.players[a.owner].power ? value(id, a) : null;
 }
 export const holdings = (s, p) => map.filter((t) => s.lots[t.id]?.owner === p.id);
-// The legacy deck only ever upgrades, taxes or transfers ordinary properties.
+// Ordinary industries exclude stations, even when a station has an owner.
 export const owned = (s, p) => holdings(s, p).filter((t) => t.kind === "lot");
 const alive = (s) => s.players.filter((p) => !p.out);
 function rand(s, n) {
@@ -144,6 +148,7 @@ export function create(count, seed, humanSeats = [0]) {
     tick: 0,
     revision: 0,
     fx: null,
+    deckEdition,
     decks: { good: [], fate: [] },
   };
   const ids = players.map((p) => p.id);
@@ -248,243 +253,178 @@ function debt(s, p, q, key, now) {
     log(s, p.name + "结束筹款，现金 " + p.cash + " 万");
   } else settle(s, p, q, now, key === "quit");
 }
-const whiteCount = (s, p) => owned(s, p).filter((t) => !s.lots[t.id].grey).length;
-export const cards = {
-  good: [
-    [
-      "组织协调",
-      "与其他玩家中总资产最高者交换位置，双方依次判定。",
-      (s, p) => {
-        const b = extreme(
-          s,
-          alive(s).filter((x) => x !== p),
-          (x) => worth(s, x),
-        );
-        s.fx = { kind: "swap", who: p.id, other: b.id, from: p.pos, to: b.pos };
-        [p.pos, b.pos] = [b.pos, p.pos];
-        p.jail = b.jail = 0;
-        log(s, p.name + "与" + b.name + "交换位置");
-        push(s, land(p), land(b));
-      },
-    ],
-    [
-      "领导批示",
-      "随机一处未满级普通产业免费升级。",
-      (s, p) => {
-        const t = pick(
-          s,
-          owned(s, p).filter((t) => s.lots[t.id].level < 4),
-        );
-        if (t) {
-          s.lots[t.id].level++;
-          log(s, t.name + "免费升至 " + s.lots[t.id].level + " 级");
-        } else log(s, "没有未满级普通产业");
-      },
-    ],
-    ["打个招呼", "下次应付的过路费全免，不叠加。", (_, p) => (p.shield = true)],
-    ["公款出差", "传送到前方最近的机场，可选择乘机。", (s, p) => move(s, p, nextTile(p, "air").id, "air")],
-    ["年度表彰", "获得 15 点权力。", (_, p) => power(p, 15)],
-    ["招商成功", "获得 100 万。", (_, p) => (p.cash += 100)],
-    [
-      "权力寻租",
-      "每 10 点权力获得 30 万。",
-      (s, p) => {
-        const n = Math.floor(p.power / 10) * 30;
-        p.cash += n;
-        if (!n) log(s, p.name + "权力不足 10，无收益");
-      },
-    ],
-    [
-      "招商引资",
-      "名下每处白产获得 30 万。",
-      (s, p) => {
-        const n = whiteCount(s, p);
-        if (n) p.cash += 30 * n;
-        else log(s, p.name + "没有白产，不发放补贴");
-      },
-    ],
-    [
-      "组织考察",
-      "白产最多者获得 15 点权力。",
-      (s) => {
-        const target = extreme(s, alive(s), (p) => whiteCount(s, p));
-        if (whiteCount(s, target)) {
-          log(s, target.name + "有 " + whiteCount(s, target) + " 处白产");
-          power(target, 15);
-        } else log(s, "无人持有白产，考察取消");
-      },
-    ],
-  ],
-  fate: [
-    [
-      "行贿",
-      "权力最低者向最高者支付 150 万。",
-      (s) => contrast(s, (lo, hi) => push(s, charge(lo, 150, hi.id))),
-    ],
-    [
-      "讨好",
-      "权力最低者将一处最低等级灰产赠予最高者。",
-      (s) =>
-        contrast(s, (lo, hi) => {
-          const t = extreme(
-            s,
-            owned(s, lo).filter((t) => s.lots[t.id].grey),
-            (t) => -s.lots[t.id].level,
-          );
-          if (t) {
-            s.lots[t.id].owner = hi.id;
-            log(s, lo.name + "将" + t.name + "送给" + hi.name);
-          } else log(s, lo.name + "没有灰产");
-        }),
-    ],
-    [
-      "灰产稽查",
-      "每处灰产罚款 50 万，抽卡者起依次清算。",
-      (s, p) => {
-        const i = s.order.indexOf(p.id);
-        push(
-          s,
-          ...s.order
-            .slice(i)
-            .concat(s.order.slice(0, i))
-            .map((id) => s.players[id])
-            .filter((x) => !x.out)
-            .map((x) => charge(x, 50 * owned(s, x).filter((t) => s.lots[t.id].grey).length))
-            .filter((q) => q.sum),
-        );
-      },
-    ],
-    [
-      "纪检调查",
-      "权力达到 80 点的抽卡者立即入狱。",
-      (s, p) => {
-        if (p.power >= 80) move(s, p, nextTile(p, "jail").id, "transfer");
-        else log(s, p.name + "权力 " + p.power + "，未达 80，通过调查");
-      },
-    ],
-    [
-      "靠山落马",
-      "权力最高者失去 30 点权力。",
-      (s) => {
-        const p = extreme(s, alive(s), (x) => x.power);
-        if (!p.power) log(s, "所有人的权力已为 0");
-        power(p, -30);
-      },
-    ],
-    [
-      "破格提拔",
-      "权力最低者获得 20 点权力。",
-      (s) => {
-        const p = extreme(s, alive(s), (x) => -x.power);
-        power(p, 20);
-      },
-    ],
-    [
-      "领导换届",
-      "最高和最低的两人交换权力。",
-      (s) =>
-        contrast(s, (lo, hi) => {
-          [lo.power, hi.power] = [hi.power, lo.power];
-          log(s, lo.name + "与" + hi.name + "交换权力");
-        }),
-    ],
-    [
-      "巡视组进驻",
-      "一轮内所有灰产暂停收租。",
-      (s) => {
-        s.freeze = s.tick + s.order.length;
-        log(s, "全场灰产暂停收租，持续一轮");
-      },
-    ],
-    [
-      "财产公示",
-      "白产最多者获得 200 万。",
-      (s) => {
-        const p = extreme(s, alive(s), (x) => owned(s, x).filter((t) => !s.lots[t.id].grey).length);
-        if (owned(s, p).some((t) => !s.lots[t.id].grey)) {
-          p.cash += 200;
-          log(s, p.name + "获奖");
-        } else log(s, "无人持有白产，公示无奖励");
-      },
-    ],
-    ["审计追缴", "支付审计罚款 120 万。", (s, p) => push(s, charge(p, 120))],
-    [
-      "政商勾结",
-      "其他持灰产的玩家各付 80 万给权力最高者。",
-      (s) => {
-        const hi = extreme(s, alive(s), (p) => p.power);
-        if (alive(s).every((p) => p.power === hi.power)) return log(s, "权力相等，事件取消");
-        push(
-          s,
-          ...alive(s)
-            .filter((p) => p !== hi && owned(s, p).some((t) => s.lots[t.id].grey))
-            .map((p) => charge(p, 80, hi.id)),
-        );
-      },
-    ],
-    [
-      "功高震主",
-      "权力最高者达到 80 点时，失去 30 点权力。",
-      (s) => {
-        const hi = extreme(s, alive(s), (p) => p.power);
-        if (hi.power >= 80) power(hi, -30);
-        else log(s, "最高权力 " + hi.power + "，未达 80");
-      },
-    ],
-  ],
-};
-function contrast(s, fn) {
-  const lo = extreme(s, alive(s), (x) => -x.power),
-    hi = extreme(s, alive(s), (x) => x.power);
-  if (lo.power === hi.power) log(s, "权力相等，事件取消");
-  else fn(lo, hi);
-}
 export function worth(s, p) {
   return holdings(s, p).reduce((n, t) => n + value(t.id, s.lots[t.id]), p.cash);
 }
 export function nextTile(p, kind) {
   return [...map.slice(p.pos + 1), ...map.slice(0, p.pos)].find((t) => t.kind === kind);
 }
-function powerChange(s, p, before) {
-  return p.name + "权力 " + before + " → " + p.power;
+
+// Facts are read at draw time. Movement and payment use the same queue as a normal turn.
+function cardContext(s, p, cityIds, sites) {
+  const players = alive(s),
+    others = players.filter((x) => x !== p);
+  const assets = holdings(s, p),
+    lots = assets.filter((t) => t.kind === "lot");
+  const here = map[p.pos].d,
+    home = map[p.home].d;
+  const level = (t) => s.lots[t.id].level;
+  const best = (pool, score) => (pool.length ? extreme(s, pool, score) : null);
+  const richest = () => best(others, (x) => worth(s, x));
+  const total = lots.reduce((v, t) => v + value(t.id, s.lots[t.id]), 0);
+  const percent = (n, pct) => Math.round((n * pct) / 100);
+  const need = (test, why) => {
+    if (!test) log(s, why);
+    return !!test;
+  };
+  const mark = (ids) => {
+    cityIds.push(...ids);
+    if (ids.length) log(s, "涉及城市：" + ids.map((i) => cities[i]).join("、"));
+    return ids;
+  };
+  const group = (pool, min = 1) => {
+    const counts = new Map();
+    for (const t of pool) counts.set(t.d, (counts.get(t.d) ?? 0) + 1);
+    return [...counts.keys()].filter((d) => counts.get(d) >= min);
+  };
+  return {
+    p,
+    players,
+    others,
+    lots,
+    here,
+    home,
+    level,
+    total,
+    best,
+    richest,
+    percent,
+    need,
+    group,
+    mark,
+    local: lots.filter((t) => t.d === home),
+    rail: assets.filter((t) => t.kind === "rail").length,
+    air: assets.filter((t) => t.kind === "air").length,
+    white: lots.filter((t) => !s.lots[t.id].grey),
+    grey: lots.filter((t) => s.lots[t.id].grey),
+    improved: lots.filter((t) => level(t) > 1),
+    unfinished: lots.filter((t) => level(t) < 4),
+    highest: Math.max(0, ...lots.map((t) => t.price)),
+    rebate: Math.min(400, percent(total - lots.reduce((v, t) => v + t.price, 0), 10)),
+    levels: (n) => lots.filter((t) => level(t) === n),
+    regions: (pool, min) => mark(group(pool, min)),
+    cheapest: (pool) => best(pool, (t) => -t.price),
+    poorest: (pool) => best(pool, (x) => -x.cash),
+    superior: () =>
+      best(
+        others.filter((x) => x.power > p.power),
+        (x) => x.power,
+      ),
+    random: (pool) => (pool.length ? pick(s, pool) : null),
+    roll() {
+      const n = rand(s, 6) + 1;
+      log(s, "判定骰：" + n + " 点");
+      return n;
+    },
+    gain(n, why = "现金奖励为 0", to = p) {
+      if (need(n > 0, why)) to.cash += n;
+    },
+    power(n, why = "权力不变", to = p) {
+      if (need(n !== 0, why) && need(n > 0 || to.power > 0, to.name + "权力已为 0")) power(to, n);
+    },
+    pay(n, why = "应付金额为 0", to = null) {
+      if (need(n > 0, why)) push(s, charge(p, n, to?.id ?? null));
+    },
+    adjust(t, delta, why) {
+      if (!need(t, why)) return;
+      const a = s.lots[t.id],
+        from = a.level;
+      a.level += delta;
+      sites.push(t.id);
+      log(s, t.name + " " + from + " → " + a.level + " 级");
+    },
+    grant(cap, grey) {
+      const t = this.random(map.filter((t) => t.kind === "lot" && !s.lots[t.id] && t.price <= cap));
+      if (!need(t, "没有符合地价的无主地块")) return;
+      s.lots[t.id] = { owner: p.id, level: 1, grey };
+      sites.push(t.id);
+      log(s, p.name + "获得" + t.city + "市" + t.name + "（一级" + (grey ? "灰" : "白") + "产）");
+    },
+    remove(t, why) {
+      if (!need(t, why)) return;
+      delete s.lots[t.id];
+      sites.push(t.id);
+      log(s, t.name + "被收回，恢复无主");
+    },
+    give(t, to) {
+      if (!need(t, "没有一级灰产")) return;
+      s.lots[t.id].owner = to.id;
+      sites.push(t.id);
+      log(s, p.name + "将" + t.name + "赠给" + to.name);
+    },
+    ahead(travel) {
+      for (let i = 1; i < map.length; i++) {
+        const id = (p.pos + i) % map.length,
+          a = s.lots[id];
+        if (a && a.owner !== p.id && station(id) === travel) {
+          sites.push(id);
+          log(s, "前方最近：" + map[id].name);
+          return s.players[a.owner];
+        }
+      }
+    },
+    neighbor() {
+      return this.random(others.filter((x) => owned(s, x).some((t) => t.d === here)));
+    },
+    go(kind) {
+      const mode = kind === "air" ? "air" : "transfer";
+      move(s, p, nextTile(p, kind).id, mode);
+    },
+    swap() {
+      const b = richest();
+      if (!need(b.pos !== p.pos, "与" + b.name + "处于同一格，不交换")) return;
+      s.fx = { kind: "swap", who: p.id, other: b.id, from: p.pos, to: b.pos };
+      [p.pos, b.pos] = [b.pos, p.pos];
+      p.jail = b.jail = 0;
+      log(s, p.name + "与" + b.name + "交换位置");
+      push(s, land(p), land(b));
+    },
+  };
 }
 function resolveCard(s, p, type) {
+  // Old decks contain indexes into a different list. Retain the match, but start fresh draw piles.
+  if (s.deckEdition !== deckEdition) {
+    s.decks = { good: [], fate: [] };
+    s.deckEdition = deckEdition;
+  }
   const deck = s.decks[type];
   if (!deck.length) deck.push(...cards[type].keys());
-  const [name, detail, effect] = cards[type][deck.splice(rand(s, deck.length), 1)[0]];
-  log(s, p.name + "抽到「" + name + "」" + detail);
+  const index = deck.splice(rand(s, deck.length), 1)[0];
+  const [name, detail, effect] = cards[type][index],
+    code = cardCode(type, index);
+  log(s, p.name + "抽到「" + code + " " + name + "」" + detail);
   const entry = s.log.at(-1),
     pending = s.queue.length;
-  const before = s.players.map((x) => ({ ...x }));
-  effect(s, p);
+  const before = s.players.map((x) => ({ ...x })),
+    cityIds = [],
+    sites = [];
+  effect(cardContext(s, p, cityIds, sites));
   for (const x of s.players) {
     const old = before[x.id];
-    if (x.power !== old.power) log(s, powerChange(s, x, old.power));
+    if (x.power !== old.power) log(s, x.name + "权力 " + old.power + " → " + x.power);
     if (x.cash !== old.cash)
       log(s, x.name + "现金 " + old.cash + " → " + x.cash + " 万（+" + (x.cash - old.cash) + " 万）");
-    if (x.shield !== old.shield) log(s, x.name + "获得一次免租");
+    if (x.shield !== old.shield) log(s, x.name + (x.shield ? "获得一次免租" : "失去免租待遇"));
   }
-  // Debts may need a human decision. Announce the obligation, then report the real payment separately.
   for (const q of s.queue.slice(0, s.queue.length - pending)) {
     if (q.op === "charge")
-      log(
-        s,
-        s.players[q.who].name + "应付 " + q.sum + " 万" + (q.to != null ? " 给" + s.players[q.to].name : ""),
-      );
-  }
-  if (s.log.at(-1) === entry) {
-    const reason = {
-      灰产稽查: "场上没有灰产",
-      政商勾结: "其他玩家没有灰产",
-      打个招呼: "已有免租待遇，不叠加",
-    };
-    log(s, reason[name] ?? "没有符合条件的目标");
+      log(s, p.name + "应付 " + q.sum + " 万" + (q.to != null ? " 给" + s.players[q.to].name : ""));
   }
   const result = s.log
     .slice(s.log.indexOf(entry) + 1)
     .map((e) => e.text)
     .join("；");
-  s.fx = { ...s.fx, card: name, detail, result, type, who: p.id };
+  s.fx = { ...s.fx, card: name, code, detail, result, type, who: p.id, cityIds, sites };
 }
 function tile(s, p, t) {
   if (p.pos !== t.id) return;
@@ -691,7 +631,7 @@ function transition(s, key, now) {
       const before = p.power;
       if (key === "cash") p.cash += n;
       else power(p, q.bonus ? 40 : map[q.id].points);
-      log(s, key === "cash" ? p.name + "领取 " + n + " 万" : powerChange(s, p, before));
+      log(s, key === "cash" ? p.name + "领取 " + n + " 万" : p.name + "权力 " + before + " → " + p.power);
       break;
     }
     case "bail":

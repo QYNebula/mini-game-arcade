@@ -1,6 +1,6 @@
-import { timing } from "./timing.mjs?v=5";
-import { station, toll, fare } from "./rules.mjs?v=5";
-import { initModels, modelIndex } from "./buildings.mjs?v=2";
+import { timing } from "./timing.mjs?v=6";
+import { map, station, toll, fare } from "./rules.mjs?v=6";
+import { initModels, modelIndex } from "./buildings.mjs?v=6";
 import { colors, special } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 export function coords(i) {
@@ -82,6 +82,42 @@ function setPins() {
     position(el, x + (u - x) * t, y + (v - y) * t + (y + v > h ? -1 : 1) * Math.sin(t * Math.PI) * h * 0.15);
   }
 }
+let citySelection = new Set(),
+  markedSites = [];
+function brightness(id) {
+  return markedSites.includes(id) ? 1.35 : citySelection.size && !citySelection.has(map[id].d) ? 0.56 : 1;
+}
+export function focusModels(selected, sites) {
+  citySelection = selected;
+  markedSites = sites;
+  for (const o of items) o.brightness = brightness(o.id);
+  renderModels();
+}
+export function showRegions() {
+  const old = { zoom, panX, panY, angle, tilt, follow };
+  zoom = 1;
+  angle = 0;
+  tilt = 0.32;
+  follow = false;
+  draw();
+  return () => {
+    ({ zoom, panX, panY, angle, tilt, follow } = old);
+    draw();
+  };
+}
+function placeCities() {
+  const labels = $("labels");
+  labels.style.fontSize = clamp(size * 0.4, 10, 19) + "px";
+  labels.classList.toggle("compact", size * sy < 18);
+  for (const b of labels.children) {
+    const at = center(+b.dataset.anchor);
+    const axis = Math.abs(at[0]) === 11 ? 0 : 1;
+    // Bring corner-city plates away from the adjacent side and its traffic badges.
+    if (axis === 1) at[0] *= 0.8;
+    at[axis] -= Math.sign(at[axis]) * clamp(1.7 + 14 / size, 2.1, 3.6);
+    position(b, ...project(at));
+  }
+}
 function renderModels() {
   if (!three) return;
   renderer(
@@ -142,6 +178,7 @@ function draw(anchor, offsetX = 0, offsetY = 0) {
   $("amount").textContent = Math.round(100 * zoom) + "%";
   $("follow").classList.toggle("selected", follow);
   $("follow").setAttribute("aria-pressed", String(follow));
+  placeCities();
   renderModels();
   setPins();
 }
@@ -211,7 +248,7 @@ export function sync(s, preview, seller, offers, viewer) {
     .filter(([id]) => !station(+id))
     .map(([id, a]) => {
       const [x, y] = center(+id);
-      return { id: +id, x, y, index: modelIndex(a) };
+      return { id: +id, x, y, index: modelIndex(a), brightness: brightness(+id) };
     });
   active = s ? (s.prompt?.who ?? s.order[s.turn]) : 0;
   const players = s ? s.players.filter((p) => !p.out) : [];
