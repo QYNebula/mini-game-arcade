@@ -48,6 +48,8 @@ export class TycoonReviews extends DurableObject {
       CREATE INDEX IF NOT EXISTS activity ON games(updated);
       CREATE TABLE IF NOT EXISTS parts(game TEXT, first INTEGER, last INTEGER, data TEXT,
         PRIMARY KEY(game,first), FOREIGN KEY(game) REFERENCES games(game) ON DELETE CASCADE);`);
+    // Edition 3 starts a fresh balance sample. Cascades to the matching event batches only.
+    this.sql.exec("DELETE FROM games WHERE edition < 3");
   }
   async fetch(req) {
     const url = new URL(req.url),
@@ -97,6 +99,7 @@ export class TycoonReviews extends DurableObject {
       });
     }
     const { id, humans, edition, events, room } = await req.json();
+    if (edition < 3) return new Response(null, { status: 400 });
     const local = url.pathname === "/local";
     const game = (local ? "L-" : "R-") + id;
     const last = events.at(-1);

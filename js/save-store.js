@@ -5,9 +5,10 @@ const arcadeSaves = (() => {
   try {
     const key = prefix + "tycoon";
     const raw = window.localStorage.getItem(key);
-    if (raw && JSON.parse(raw)?.version < 4) window.localStorage.removeItem(key);
+    if (raw && JSON.parse(raw)?.version < 5) window.localStorage.removeItem(key);
     window.localStorage.removeItem("arcade:tycoon:rooms");
     window.localStorage.removeItem("arcade:tycoon:rooms:v3");
+    window.localStorage.removeItem("arcade:tycoon:rooms:v4");
   } catch { /* Storage may be disabled. */ }
 
   function read(gameId) {

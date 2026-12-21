@@ -16,17 +16,16 @@ export const kinds = {
   road: "高速",
 };
 const streets = [
-  "松岭 机车厂 青石巷 林北路 北山街 锦绣坊 锻造厂",
+  "新桥街 松岭 机车厂 青石巷 林北路 北山街 锦绣坊 环湖路 锻造厂",
   "汉东路 梅园 市府街 江北里 学府路 光明区 长安巷",
-  "云顶 金融街 恒丰里 国贸港 滨江路 天汇 万象城",
-  "海角 星沙湾 潮汐路 帆船港 湾仔 灯塔街 珊瑚滩",
-  "科技园 新城 创业街 体育馆 会展城 春和里 中央路",
+  "南苑 云顶 金融街 恒丰里 国贸港 滨江路 天汇 万象城",
+  "港湾路 海角 星沙湾 潮汐路 帆船港 湾仔 灯塔街 珊瑚滩",
+  "东湖路 科技园 新城 创业街 体育馆 会展城 春和里 科创街 中央路",
   "金穗村 稻香里 清河镇 茶山 桃源路 梨园",
 ];
-// Streets and prices follow lot order within each city. The first five cities
-// each have a three-lot block at offsets 7–9. Every home gains a 6 or 8 on the first roll.
+// Streets and prices follow lot order within each city. Home flags overlay the board.
 const spaces = {
-  income: [0, 4, 10, 14, 24, 28, 36, 40, 48, 50, 58, 64],
+  income: [4, 14, 28, 40, 50, 64],
   good: [2, 16, 34, 38, 54, 62],
   fate: [26, 52, 68],
   rail: [6, 18, 42, 66],
@@ -39,14 +38,14 @@ export function homes(count) {
 }
 // New lots cost 300 万. Existing lots retain their names and prices.
 const prices = [
-  [200, 500, 100, 1000, 300, 200, 300],
+  [300, 200, 500, 100, 1000, 300, 200, 300, 300],
   [300, 200, 800, 100, 300, 500, 300],
-  [200, 500, 100, 800, 300, 300, 500],
-  [200, 500, 100, 1000, 300, 200, 300],
-  [300, 200, 800, 100, 300, 500, 300],
+  [300, 200, 500, 100, 800, 300, 300, 500],
+  [300, 200, 500, 100, 1000, 300, 200, 300],
+  [300, 300, 200, 800, 100, 300, 500, 300, 300],
   [200, 500, 100, 800, 300, 500],
 ];
-export const version = 4;
+export const version = 5;
 export const map = cities.flatMap((city, d) => {
   const row = Array.from(
     { length: 12 },
@@ -62,8 +61,8 @@ export const map = cities.flatMap((city, d) => {
       d,
       kind,
       name: kind === "lot" ? names[lot] : city + kinds[kind],
-      cash: kind !== "income" ? 0 : [300, 500, 800][spaces.income.indexOf(d * 12 + j) % 3],
-      points: kind !== "income" ? 0 : [20, 30, 40][spaces.income.indexOf(d * 12 + j) % 3],
+      cash: kind !== "income" ? 0 : 1100,
+      points: kind !== "income" ? 0 : 45,
       price: kind === "lot" ? prices[d][lot] : kind === "rail" ? 600 : kind === "air" ? 800 : 0,
     };
   });
@@ -201,7 +200,7 @@ function move(s, p, dest, mode, source) {
   s.fx = { kind: mode, who: p.id, from, to: p.pos };
   log(s, p.name + "抵达" + map[p.pos].name);
   const reward = (mode === "walk" || mode === "rail") && crossesHome(p, from, dest - from);
-  if (!(reward && p.pos === p.home)) push(s, land(p, source));
+  if (!(reward && p.pos === p.home && map[p.home].kind === "income")) push(s, land(p, source));
   if (reward) push(s, job("income", p, { id: p.home, bonus: true }));
 }
 function eliminate(s, p) {
@@ -557,6 +556,11 @@ function execute(s, q, now) {
       break;
   }
 }
+// The guaranteed 800 is credited before presenting the home choice.
+const homeChoice = { cash: 500, points: 40 };
+export function incomeChoice(q) {
+  return q.bonus ? homeChoice : map[q.id];
+}
 export function choices(s) {
   if (!s.prompt) return [];
   const { op, who, id, sum } = s.prompt,
@@ -569,8 +573,8 @@ export function choices(s) {
       return [make("roll", "掷骰子")];
     case "income":
       return [
-        make("cash", "领取 " + (s.prompt.bonus ? 500 : map[id].cash) + " 万"),
-        make("power", "增加 " + (s.prompt.bonus ? 40 : map[id].points) + " 权力"),
+        make("cash", "领取 " + incomeChoice(s.prompt).cash + " 万"),
+        make("power", "增加 " + incomeChoice(s.prompt).points + " 权力"),
       ];
     case "buy":
       return [make("white", "购买白产", map[id].price), make("grey", "购买灰产", map[id].price), skip];
@@ -668,10 +672,10 @@ function transition(s, key, now) {
       break;
     }
     case "income": {
-      const n = q.bonus ? 500 : map[q.id].cash;
+      const { cash: n, points } = incomeChoice(q);
       const before = p.power;
       if (key === "cash") p.cash += n;
-      else power(p, q.bonus ? 40 : map[q.id].points);
+      else power(p, points);
       log(s, key === "cash" ? p.name + "领取 " + n + " 万" : p.name + "权力 " + before + " → " + p.power);
       break;
     }

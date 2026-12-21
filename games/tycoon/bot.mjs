@@ -6,11 +6,39 @@ import {
   map,
   choices,
   owned,
+  incomeChoice,
+  assetCost,
   quote,
   toll,
   multiplier,
   proceeds,
-} from "./rules.mjs?v=12";
+} from "./rules.mjs?v=13";
+
+// Estimate useful cash for the coming turns from visible holdings and the
+// two-dice distribution. No access to the seed, future rolls or draw piles.
+function chooseIncome(s, p, rivals, reserve) {
+  const { cash, points } = incomeChoice(s.prompt);
+  const lots = owned(s, p);
+  const gap = p.power - Math.max(...rivals.map((x) => x.power));
+  const grey = lots.filter((t) => s.lots[t.id].grey).length;
+  let exposure = 0;
+  for (let d = 2; d <= 12; d++) {
+    const id = (p.pos + d) % map.length,
+      t = map[id],
+      a = s.lots[id];
+    let cost = 0;
+    if (!a) cost = t.price;
+    else if (a.owner !== p.id) cost = station(id) ? stationDue(s, id, p) : toll(s, id, p).due;
+    else if (t.kind === "lot" && a.level < 4) cost = assetCost(id, a.level + 1);
+    exposure += (cost * (6 - Math.abs(7 - d))) / 36;
+  }
+  // A short portfolio benefits from expansion money. A grey portfolio and
+  // a power deficit make the power alternative more valuable.
+  const target = reserve * 2 + 3 * exposure + Math.max(0, 5 - lots.length) * 325;
+  const valueOfPower = points * (18 + Math.min(3, grey) * 3 - Math.max(-8, Math.min(8, gap / 6)));
+  const need = Math.max(0, target - p.cash);
+  return p.cash < reserve || Math.min(need, cash) + cash * 0.55 > valueOfPower ? "cash" : "power";
+}
 
 export function decide(s) {
   const { who, op, id, funding } = s.prompt,
@@ -27,10 +55,7 @@ export function decide(s) {
   const preferGrey = grey > multiplier(false, p.power, 0) + [6, 18, -6, 2][who];
   switch (op) {
     case "income":
-      return p.cash < reserve ||
-        (p.cash < reserve * 2 && p.power > Math.max(...rivals.map((x) => x.power)) + 30)
-        ? "cash"
-        : "power";
+      return chooseIncome(s, p, rivals, reserve);
     case "buy":
       return p.cash >= map[id].price + reserve ? (preferGrey ? "grey" : "white") : "skip";
     case "upgrade":

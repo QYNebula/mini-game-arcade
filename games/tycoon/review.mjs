@@ -1,6 +1,6 @@
 // Observational only. No random draws, full state, names, credentials or free-form logs.
-import { step, map, toll, acquisition, station, stationRate } from "./rules.mjs?v=12";
-export const edition = 2;
+import { step, incomeChoice, toll, acquisition, station, stationRate } from "./rules.mjs?v=13";
+export const edition = 3;
 const holdings = (s) => Object.entries(s.lots).map(([id, a]) => [+id, a.owner, a.level, Number(!!a.grey)]);
 function snapshot(s, op, who, by) {
   return {
@@ -28,7 +28,10 @@ function context(s, q, key, now, delegated) {
   if (s.prompt) e.key = timeout ? (p.cash >= q.sum ? "confirm" : "auto") : key;
   if (id != null) e.id = id;
   if (q?.source) e.source = q.source;
-  if (q?.op === "income" && s.prompt) e.income = q.bonus ? [500, 40, 1] : [map[id].cash, map[id].points, 0];
+  if (q?.op === "income" && s.prompt) {
+    const { cash, points } = incomeChoice(q);
+    e.income = [cash, points, Number(!!q.bonus)];
+  }
   if (q?.op === "acquire") {
     const offer = acquisition(s, id, p);
     if (offer) e.offer = [s.lots[id].owner, offer.base, offer.total, p.cash];

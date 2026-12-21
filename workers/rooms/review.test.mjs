@@ -127,17 +127,18 @@ test("联机只记录有效操作，区分代打，玩家快照不含后台记�
   assert.ok(!("events" in view(room, "me", online).match));
 });
 
-test("新版可上传全部 47 处资产，旧地图缓存的日志仍可补传", () => {
+test("新版可上传全部 53 处资产，旧地图缓存的日志不能再补传", () => {
   const s = create(2, 12);
   const id = crypto.randomUUID();
   const prior = { ...batch(s, id, [initial(s)]), edition: 1 };
-  assert.ok(validBatch(prior));
+  assert.ok(!validBatch(prior));
+  assert.ok(!validBatch({ ...prior, edition: 2 }));
   for (const t of map) {
     if (t.kind === "lot" || station(t.id)) s.lots[t.id] = { owner: 0, level: 1 };
   }
   const b = batch(s, id, [initial(s)]);
-  assert.equal(b.edition, 2);
-  assert.equal(b.events[0].lots.length, 47);
+  assert.equal(b.edition, 3);
+  assert.equal(b.events[0].lots.length, 53);
   assert.ok(validBatch(b));
-  assert.ok(!validBatch({ ...b, edition: 3 }));
+  assert.ok(!validBatch({ ...b, edition: 4 }));
 });

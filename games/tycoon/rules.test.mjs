@@ -61,7 +61,7 @@ test("交换后先让主动方选收入，再处理被动方抽卡", () => {
   next(s);
   assert.deepEqual(
     s.players.map((p) => p.cash),
-    [4000, 3800],
+    [4600, 3800],
   );
 });
 test("高铁先领个人起点再付目的地过路费，飞机跨起点不领", () => {
@@ -100,6 +100,9 @@ test("刚好抵达起点只领一次，权力可超过 100", () => {
   next(s);
   assert.equal(s.players[0].power, 130);
   assert.equal(s.players[0].cash, 4300);
+  assert.deepEqual(s.prompt, { op: "buy", who: 0, id: 0 });
+  next(s, "skip");
+  next(s);
   assert.equal(s.prompt.who, 1);
 });
 function pending(sum = 200) {
@@ -476,7 +479,7 @@ test("长局可在任一步保存续玩，随机结果一致，出局玩家不�
   }
 });
 
-test("各人数使用独立起点，所有起点都是收入格，出生不结算", () => {
+test("各人数使用独立起点，起点独立于收入格，出生不结算", () => {
   for (const group of [
     [0, 36],
     [0, 24, 48],
@@ -491,15 +494,15 @@ test("各人数使用独立起点，所有起点都是收入格，出生不结�
       s.players.map((p) => p.pos),
       group,
     );
-    assert.ok(s.players.every((p) => p.cash === 3500 && p.power === 0 && map[p.home].kind === "income"));
+    assert.ok(s.players.every((p) => p.cash === 3500 && p.power === 0));
     assert.equal(s.prompt.op, "roll");
   }
   assert.equal(map.length, 72);
   for (const [type, count] of Object.entries({
-    income: 12,
+    income: 6,
     rail: 4,
     air: 2,
-    lot: 41,
+    lot: 47,
     good: 6,
     fate: 3,
     jail: 3,
@@ -508,10 +511,10 @@ test("各人数使用独立起点，所有起点都是收入格，出生不结�
     assert.equal(map.filter((t) => t.kind === type).length, count);
   }
   const lots = map.filter((t) => t.kind === "lot");
-  assert.equal(new Set(lots.map((t) => t.name)).size, 41);
+  assert.equal(new Set(lots.map((t) => t.name)).size, 47);
   assert.ok(lots.every((t) => t.name && t.price > 0));
 });
-test("各出生点两骰首掷均有 23 种组合直接落在普通地产上", () => {
+test("各出生点首掷直接落在普通地产的概率均不低于三分之二", () => {
   for (const n of [2, 3, 4]) {
     for (const { home } of create(n, 42).players) {
       let count = 0;
@@ -520,7 +523,7 @@ test("各出生点两骰首掷均有 23 种组合直接落在普通地产上", (
           if (map[(home + a + b) % map.length].kind === "lot") count++;
         }
       }
-      assert.equal(count, 23, n + "人局起点 " + home);
+      assert.ok(count >= 24, n + "人局起点 " + home);
     }
   }
 });
@@ -564,7 +567,7 @@ test("二号过自己的起点先领奖后落地，路过一号起点不发奖",
     s.queue = [{ op: "walk", who: 1, steps }];
     next(s);
     next(s);
-    assert.equal(s.prompt.op, steps === 2 ? "income" : "buy");
+    assert.equal(s.prompt.op, "buy");
     assert.ok(!s.prompt.bonus);
   }
 });
@@ -846,4 +849,82 @@ test("保密失误只执行一项，权力最低为零", () => {
     assert.equal(p.shield, false);
     assert.equal(p.power, expected);
   }
+});
+
+test("六市各有一格普通收入，二选一数值与实际发放一致", () => {
+  const incomes = map.filter((t) => t.kind === "income");
+  assert.deepEqual(
+    incomes.map((t) => t.d),
+    [0, 1, 2, 3, 4, 5],
+  );
+  for (const [i, t] of incomes.entries()) {
+    const distance = (incomes[(i + 1) % 6].id - t.id + 72) % 72;
+    assert.ok(distance >= 10 && distance <= 14);
+    for (const key of ["cash", "power"]) {
+      const s = fixture();
+      land(s, t.id);
+      assert.deepEqual(
+        choices(s).map((c) => c.label),
+        ["领取 1100 万", "增加 45 权力"],
+      );
+      next(s, key);
+      const p = s.players[0];
+      assert.deepEqual([p.cash, p.power], key === "cash" ? [4600, 0] : [3500, 45]);
+    }
+  }
+  for (const id of [0, 10, 24, 36, 48, 58]) {
+    assert.equal(map[id].price, 300);
+    const s = fixture();
+    land(s, id);
+    next(s, "grey");
+    assert.equal(s.lots[id].owner, 0);
+  }
+});
+test("起点与地产重合时先领奖再交租，起点与收入重合时不重复发奖", () => {
+  const s = fixture(4);
+  s.players[0].pos = 70;
+  s.players[0].cash = 0;
+  s.lots[0] = { owner: 1, level: 1, grey: false };
+  s.queue = [{ op: "walk", who: 0, steps: 2 }];
+  next(s);
+  next(s);
+  assert.equal(s.players[0].cash, 800);
+  next(s, "cash");
+  next(s);
+  next(s);
+  next(s);
+  assert.equal(s.prompt.op, "acquire");
+  assert.equal(s.players[0].cash, 1180);
+  assert.equal(s.players[1].cash, 3620);
+  const t = fixture(4);
+  t.turn = 1;
+  t.players[1].pos = 11;
+  t.queue = [{ op: "walk", who: 1, steps: 3 }];
+  next(t);
+  next(t);
+  next(t, "power");
+  next(t);
+  assert.deepEqual([t.players[1].cash, t.players[1].power], [4300, 40]);
+  assert.equal(t.prompt.op, "roll");
+  assert.equal(t.prompt.who, 2);
+});
+test("电脑按现金、资产、权差和座位风格比较收入选项，区分起点奖励", () => {
+  const s = fixture(4);
+  land(s, 4);
+  const p = s.players[0];
+  assert.equal(decide(s), "cash");
+  s.players[1].power = 90;
+  assert.equal(decide(s), "power");
+  p.cash = 100;
+  assert.equal(decide(s), "cash");
+  p.cash = 3500;
+  s.players[1].power = 0;
+  s.prompt = { op: "income", bonus: true, who: 0, id: 0 };
+  assert.equal(decide(s), "power");
+  s.prompt = { op: "income", who: 2, id: 4 };
+  s.players[2].pos = 4;
+  assert.equal(decide(s), "power");
+  s.prompt.who = 0;
+  for (const id of [1, 3, 5]) s.lots[id] = { owner: 0, level: 1, grey: true };
+  assert.equal(decide(s), "power");
 });
