@@ -1,12 +1,13 @@
 const arcadeSaves = (() => {
   const prefix = "mini-game-arcade:save:";
 
-  // Retire the pre-transport economy only. Do not clear other games or current rooms.
+  // The new Tycoon board changes the meaning of saved positions and room IDs.
   try {
     const key = prefix + "tycoon";
     const raw = window.localStorage.getItem(key);
-    if (raw && JSON.parse(raw)?.version < 3) window.localStorage.removeItem(key);
+    if (raw && JSON.parse(raw)?.version < 4) window.localStorage.removeItem(key);
     window.localStorage.removeItem("arcade:tycoon:rooms");
+    window.localStorage.removeItem("arcade:tycoon:rooms:v3");
   } catch { /* Storage may be disabled. */ }
 
   function read(gameId) {

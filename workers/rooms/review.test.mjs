@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { create, step } from "../../games/tycoon/rules.mjs";
+import { create, step, map, station } from "../../games/tycoon/rules.mjs";
 import { decide } from "../../games/tycoon/bot.mjs";
 import { observedStep, initial, batch } from "../../games/tycoon/review.mjs";
 import { summarize } from "./review-cli.mjs";
@@ -125,4 +125,19 @@ test("联机只记录有效操作，区分代打，玩家快照不含后台记�
   assert.ok(update(room, "me", roll, online, 4, [], events));
   assert.equal(events.length, m.state.revision + 1);
   assert.ok(!("events" in view(room, "me", online).match));
+});
+
+test("新版可上传全部 47 处资产，旧地图缓存的日志仍可补传", () => {
+  const s = create(2, 12);
+  const id = crypto.randomUUID();
+  const prior = { ...batch(s, id, [initial(s)]), edition: 1 };
+  assert.ok(validBatch(prior));
+  for (const t of map) {
+    if (t.kind === "lot" || station(t.id)) s.lots[t.id] = { owner: 0, level: 1 };
+  }
+  const b = batch(s, id, [initial(s)]);
+  assert.equal(b.edition, 2);
+  assert.equal(b.events[0].lots.length, 47);
+  assert.ok(validBatch(b));
+  assert.ok(!validBatch({ ...b, edition: 3 }));
 });

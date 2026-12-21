@@ -31,7 +31,7 @@ function valid(e, n) {
   if ("key" in e && (typeof e.key !== "string" || !keys.test(e.key))) return false;
   if ("card" in e && (typeof e.card !== "string" || !/^([JM])(0[1-9]|[1-4]\d|50)$/.test(e.card)))
     return false;
-  if ("lots" in e && (!Array.isArray(e.lots) || e.lots.length > 42 || !e.lots.every((v) => list(v, 4))))
+  if ("lots" in e && (!Array.isArray(e.lots) || e.lots.length > 47 || !e.lots.every((v) => list(v, 4))))
     return false;
   for (const [name, size] of [
     ["order", n],
@@ -67,7 +67,7 @@ export function validBatch(data) {
   return (
     typeof id === "string" &&
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) &&
-    edition === 1 &&
+    (edition === 1 || edition === 2) &&
     Array.isArray(humans) &&
     [2, 3, 4].includes(humans.length) &&
     humans[0] === 1 &&

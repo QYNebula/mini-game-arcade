@@ -16,18 +16,19 @@ export const kinds = {
   road: "高速",
 };
 const streets = [
-  "松岭 机车厂 青石巷 林北路 锦绣坊 锻造厂 北山街",
-  "汉东路 梅园 市府街 江北里 光明区 长安巷 学府路",
-  "云顶 金融街 恒丰里 国贸港 天汇 万象城 滨江路",
-  "海角 星沙湾 潮汐路 帆船港 灯塔街 珊瑚滩 湾仔",
-  "科技园 新城 创业街 体育馆 春和里 中央路 会展城",
-  "金穗村 稻香里 清河镇 茶山 桃源路 梨园 望江村",
+  "松岭 机车厂 青石巷 林北路 北山街 锦绣坊 锻造厂",
+  "汉东路 梅园 市府街 江北里 学府路 光明区 长安巷",
+  "云顶 金融街 恒丰里 国贸港 滨江路 天汇 万象城",
+  "海角 星沙湾 潮汐路 帆船港 湾仔 灯塔街 珊瑚滩",
+  "科技园 新城 创业街 体育馆 会展城 春和里 中央路",
+  "金穗村 稻香里 清河镇 茶山 桃源路 梨园",
 ];
-// Odd indices are ordinary properties. Even indices are destinations and events.
+// Streets and prices follow lot order within each city. The first five cities
+// each have a three-lot block at offsets 7–9. Every home gains a 6 or 8 on the first roll.
 const spaces = {
   income: [0, 4, 10, 14, 24, 28, 36, 40, 48, 50, 58, 64],
-  good: [2, 16, 20, 26, 34, 38, 52, 54, 56, 62],
-  fate: [8, 32, 44, 68],
+  good: [2, 16, 34, 38, 54, 62],
+  fate: [26, 52, 68],
   rail: [6, 18, 42, 66],
   air: [12, 60],
   road: [30],
@@ -36,32 +37,36 @@ const spaces = {
 export function homes(count) {
   return { 2: [0, 36], 3: [0, 24, 48], 4: [0, 14, 36, 50] }[count];
 }
-// Pairs of opposite districts have the same total investment cost.
+// New lots cost 300 万. Existing lots retain their names and prices.
 const prices = [
-  [200, 500, 100, 1000, 200, 300],
-  [300, 200, 800, 100, 500, 300],
-  [200, 500, 100, 800, 300, 500],
-  [200, 500, 100, 1000, 200, 300],
-  [300, 200, 800, 100, 500, 300],
+  [200, 500, 100, 1000, 300, 200, 300],
+  [300, 200, 800, 100, 300, 500, 300],
+  [200, 500, 100, 800, 300, 300, 500],
+  [200, 500, 100, 1000, 300, 200, 300],
+  [300, 200, 800, 100, 300, 500, 300],
   [200, 500, 100, 800, 300, 500],
 ];
-export const version = 3;
+export const version = 4;
 export const map = cities.flatMap((city, d) => {
   const row = Array.from(
     { length: 12 },
     (_, j) => Object.keys(spaces).find((k) => spaces[k].includes(d * 12 + j)) ?? "lot",
   );
   const names = streets[d].split(" ");
-  return row.map((kind, j) => ({
-    id: 12 * d + j,
-    city,
-    d,
-    kind,
-    name: kind === "lot" ? names.shift() : city + kinds[kind],
-    cash: kind !== "income" ? 0 : [300, 500, 800][spaces.income.indexOf(d * 12 + j) % 3],
-    points: kind !== "income" ? 0 : [20, 30, 40][spaces.income.indexOf(d * 12 + j) % 3],
-    price: kind === "lot" ? prices[d][Math.floor(j / 2)] : kind === "rail" ? 600 : kind === "air" ? 800 : 0,
-  }));
+  let nextLot = 0;
+  return row.map((kind, j) => {
+    const lot = kind === "lot" ? nextLot++ : -1;
+    return {
+      id: 12 * d + j,
+      city,
+      d,
+      kind,
+      name: kind === "lot" ? names[lot] : city + kinds[kind],
+      cash: kind !== "income" ? 0 : [300, 500, 800][spaces.income.indexOf(d * 12 + j) % 3],
+      points: kind !== "income" ? 0 : [20, 30, 40][spaces.income.indexOf(d * 12 + j) % 3],
+      price: kind === "lot" ? prices[d][lot] : kind === "rail" ? 600 : kind === "air" ? 800 : 0,
+    };
+  });
 });
 export const profiles = ["稳健", "实业", "进取", "谋略"];
 export const station = (id) => ["rail", "air"].includes(map[id].kind);

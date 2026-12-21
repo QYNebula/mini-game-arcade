@@ -111,6 +111,8 @@ export default {
       if (request.method === "POST" && url.pathname === "/api/rooms") {
         const data = await body(request);
         if (!isGame(data?.game)) return failure("暂不支持这个游戏。", 400);
+        if (data.game === "tycoon" && data.version !== tycoonVersion)
+          return failure("棋盘版本已更新，请刷新游戏页面后再试。", 409);
         for (let attempt = 0; attempt < 4; attempt++) {
           const code = roomCode();
           const response = await env.ROOMS.getByName(code).fetch("https://room.internal/create", {
@@ -129,6 +131,8 @@ export default {
       if (action === "join" && request.method === "POST") {
         const data = await body(request);
         if (!isGame(data?.game)) return failure("暂不支持这个游戏。", 400);
+        if (data.game === "tycoon" && data.version !== tycoonVersion)
+          return failure("棋盘版本已更新，请刷新游戏页面后再试。", 409);
         if (data.token !== undefined && (typeof data.token !== "string" || data.token.length !== 72)) {
           return failure("座位已失效，请重新加入。", 410);
         }

@@ -10,7 +10,7 @@ import {
   toll,
   multiplier,
   proceeds,
-} from "./rules.mjs?v=10";
+} from "./rules.mjs?v=12";
 
 export function decide(s) {
   const { who, op, id, funding } = s.prompt,

@@ -1,12 +1,12 @@
-import "../../js/room-client.js";
+import "../../js/room-client.js?v=4";
 import "../gomoku/online-config.js";
 import { marker, die } from "./art.mjs?v=2";
-import { profiles } from "./rules.mjs?v=10";
+import { profiles, version } from "./rules.mjs?v=12";
 
 const endpoint = globalThis.arcadeRoomEndpoint,
   client = globalThis.arcadeRooms;
 const game = "tycoon";
-const index = "arcade:tycoon:rooms:v3";
+const index = `arcade:tycoon:rooms:v${version}`;
 const $ = (id) => document.getElementById(id);
 const seatNames = ["红方", "蓝方", "黄方", "紫方"];
 const button = (op, text, cls = "soft", extra = "") =>
@@ -206,39 +206,45 @@ export function network({ prepare, local, render, offline }) {
     const old = sessions().find((s) => s.code === code);
     try {
       let result;
-      if (!code) result = await client.create(endpoint, game);
+      if (!code) result = await client.create(endpoint, game, version);
       else if (old || key) {
         const body = key ? { game, recovery: key } : { game, token: old.token };
         const response = await fetch(endpoint + "/api/rooms/" + code + "/join", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, version }),
           signal: AbortSignal.timeout(10000),
         });
         result = await response.json();
         if (!response.ok) throw Object.assign(new Error(result.message), { status: response.status });
-      } else result = await client.join(endpoint, game, code);
+      } else result = await client.join(endpoint, game, code, version);
       if (turn !== epoch) return;
       session = result;
       remember(result);
       url(result.code);
-      socket = client.connect(endpoint, game, result, (data) => {
-        if (turn !== epoch) return;
-        if (data.type === "closed") {
-          if (!current || current.phase === "lobby") remember(result, true);
-          menu(result.code, data.message);
-          return;
-        }
-        if (data.type === "offline") {
-          if (current) offline();
-          else $("connecting").textContent = "连接中断，正在重试…";
-          return;
-        }
-        if (data.room) {
-          current = data.room;
-          render(current, data.type === "error" ? data.message : "");
-        }
-      });
+      socket = client.connect(
+        endpoint,
+        game,
+        result,
+        (data) => {
+          if (turn !== epoch) return;
+          if (data.type === "closed") {
+            if (!current || current.phase === "lobby") remember(result, true);
+            menu(result.code, data.message);
+            return;
+          }
+          if (data.type === "offline") {
+            if (current) offline();
+            else $("connecting").textContent = "连接中断，正在重试…";
+            return;
+          }
+          if (data.room) {
+            current = data.room;
+            render(current, data.type === "error" ? data.message : "");
+          }
+        },
+        version,
+      );
     } catch (e) {
       if (turn !== epoch) return;
       if (old && !key && [404, 410].includes(e.status)) remember(old, true);

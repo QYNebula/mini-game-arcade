@@ -1,6 +1,6 @@
 // Observational only. No random draws, full state, names, credentials or free-form logs.
-import { step, map, toll, acquisition, station, stationRate } from "./rules.mjs?v=10";
-export const edition = 1;
+import { step, map, toll, acquisition, station, stationRate } from "./rules.mjs?v=12";
+export const edition = 2;
 const holdings = (s) => Object.entries(s.lots).map(([id, a]) => [+id, a.owner, a.level, Number(!!a.grey)]);
 function snapshot(s, op, who, by) {
   return {

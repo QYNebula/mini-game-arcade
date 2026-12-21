@@ -24,11 +24,11 @@ globalThis.arcadeRooms = (() => {
     return result;
   }
 
-  function join(endpoint, game, code) {
-    return request(endpoint, "/api/rooms/" + code + "/join", { game });
+  function join(endpoint, game, code, version) {
+    return request(endpoint, "/api/rooms/" + code + "/join", { game, version });
   }
 
-  function connect(endpoint, game, session, receive) {
+  function connect(endpoint, game, session, receive, version) {
     const path = "/api/rooms/" + session.code;
     const url = endpoint.replace(/^http/, "ws") + path + "/socket";
     let socket;
@@ -99,7 +99,7 @@ globalThis.arcadeRooms = (() => {
         receive({ type: "offline" });
         if (attempts === 2 || attempts % 5 === 0) {
           try {
-            await request(endpoint, path + "/join", { game, token: session.token });
+            await request(endpoint, path + "/join", { game, version, token: session.token });
           } catch (error) {
             if (error.status === 404 || error.status === 410) {
               if (stopped || socket !== connection) return;
@@ -129,7 +129,7 @@ globalThis.arcadeRooms = (() => {
 
   return Object.freeze({
     normalizeCode,
-    create: (endpoint, game) => request(endpoint, "/api/rooms", { game }),
+    create: (endpoint, game, version) => request(endpoint, "/api/rooms", { game, version }),
     join,
     connect,
   });

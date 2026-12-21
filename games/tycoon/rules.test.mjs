@@ -495,10 +495,54 @@ test("各人数使用独立起点，所有起点都是收入格，出生不结�
     assert.equal(s.prompt.op, "roll");
   }
   assert.equal(map.length, 72);
-  for (const [type, count] of Object.entries({ income: 12, rail: 4, air: 2, lot: 36, good: 10, fate: 4 })) {
+  for (const [type, count] of Object.entries({
+    income: 12,
+    rail: 4,
+    air: 2,
+    lot: 41,
+    good: 6,
+    fate: 3,
+    jail: 3,
+    road: 1,
+  })) {
     assert.equal(map.filter((t) => t.kind === type).length, count);
   }
-  assert.ok(map.filter((t) => t.kind === "lot").every((t) => t.id % 2 === 1));
+  const lots = map.filter((t) => t.kind === "lot");
+  assert.equal(new Set(lots.map((t) => t.name)).size, 41);
+  assert.ok(lots.every((t) => t.name && t.price > 0));
+});
+test("各出生点两骰首掷均有 23 种组合直接落在普通地产上", () => {
+  for (const n of [2, 3, 4]) {
+    for (const { home } of create(n, 42).players) {
+      let count = 0;
+      for (let a = 1; a <= 6; a++) {
+        for (let b = 1; b <= 6; b++) {
+          if (map[(home + a + b) % map.length].kind === "lot") count++;
+        }
+      }
+      assert.equal(count, 23, n + "人局起点 " + home);
+    }
+  }
+});
+test("新增的五块地均位于连续地产中，支持购买、升级、收租和收购", () => {
+  for (const id of [8, 20, 32, 44, 56]) {
+    for (const i of [id - 1, id, id + 1]) assert.equal(map[i].kind, "lot");
+    const s = fixture(2);
+    land(s, id);
+    next(s, "white");
+    assert.equal(s.players[0].cash, 3200);
+    land(s, id);
+    next(s, "up");
+    assert.equal(s.players[0].cash, 3050);
+    s.players[1].pos = id;
+    s.queue = [{ op: "land", who: 1, id }];
+    next(s);
+    next(s);
+    assert.equal(s.players[0].cash, 3230);
+    next(s);
+    next(s, "takeGrey");
+    assert.deepEqual(s.lots[id], { owner: 1, level: 1, grey: true });
+  }
 });
 test("二号过自己的起点先领奖后落地，路过一号起点不发奖", () => {
   const s = fixture(2),
@@ -539,7 +583,7 @@ test("电脑收购筹款后按计划完成交易，不会套用买入前的现�
   assert.equal(s.lots[3].owner, 0);
 });
 
-function drawCard(s, code, id = code[0] === "J" ? 2 : 8) {
+function drawCard(s, code, id = code[0] === "J" ? 2 : 26) {
   const pool = code[0] === "J" ? "good" : "fate";
   s.decks[pool] = [Number(code.slice(1)) - 1];
   land(s, id);
@@ -550,7 +594,7 @@ function drawCard(s, code, id = code[0] === "J" ? 2 : 8) {
 test("每个牌池独立无放回抽取，每张牌在空资产及多资产环境下均可重放", () => {
   for (const pool of ["good", "fate"]) {
     const s = fixture(4),
-      id = pool === "good" ? 2 : 8;
+      id = pool === "good" ? 2 : 26;
     const seen = new Set();
     for (let i = 0; i < 50; i++) {
       const t = fixture(4);
@@ -670,7 +714,7 @@ test("同格不换位，传送到个人起点不另领奖，入狱判定停两�
     t.lots[1] = { level: 1, grey: true, owner: 0 };
     drawCard(t, code);
     next(t);
-    assert.equal(t.players[0].pos, 22);
+    assert.equal(t.players[0].pos, 46);
     assert.equal(t.players[0].jail, 2);
   }
 });

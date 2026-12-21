@@ -219,13 +219,13 @@ test("room broadcasts one city and affected streets to both seats without exposi
   const s = room.match.state,
     effects = [];
   s.prompt = { op: "buy", who: 0, id: 1 };
-  s.players[0].pos = 8;
+  s.players[0].pos = 26;
   s.lots = {
     13: { owner: 0, level: 3, grey: true },
     15: { owner: 0, level: 2, grey: false },
     17: { owner: 1, level: 2, grey: true },
   };
-  s.queue = [{ op: "land", who: 0, id: 8 }];
+  s.queue = [{ op: "land", who: 0, id: 26 }];
   s.decks.fate = [25];
   assert.equal(
     update(
@@ -277,14 +277,14 @@ test("联机按原牌堆顺序结算新版卡牌，两端收到一致的扣权�
   const s = room.match.state;
   s.players[0].power = 1000;
   s.players[0].cash = 800;
-  s.players[0].pos = 8;
+  s.players[0].pos = 26;
   s.players[1].pos = 2;
   s.players[1].cash = 800;
   s.decks.fate = [12];
   s.decks.good = [2];
   s.prompt = { op: "buy", who: 0, id: 1 };
   s.queue = [
-    { op: "land", who: 0, id: 8 },
+    { op: "land", who: 0, id: 26 },
     { op: "land", who: 1, id: 2 },
   ];
   assert.equal(send(0, { type: "play", key: "skip", revision: s.revision }), null);

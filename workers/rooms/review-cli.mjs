@@ -174,9 +174,10 @@ async function main() {
   );
   if (!id)
     return console.table(
-      list.map(({ game, room, humans, round, winner, updated }) => ({
+      list.map(({ game, room, edition, humans, round, winner, updated }) => ({
         game,
         room,
+        edition,
         humans,
         round,
         winner: winner === -1 ? "—" : winner + 1,
