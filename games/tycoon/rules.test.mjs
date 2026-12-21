@@ -697,3 +697,109 @@ test("发放前统计最低现金、百分比四舍五入、支付不足走清�
   assert.equal(b.cash, 3900);
   assert.equal(a.cash, 180);
 });
+
+test("周转、创业与临危补助按抽卡前现金和普通产业数量判定", () => {
+  for (const [cash, expected] of [
+    [0, 500],
+    [500, 1000],
+    [999, 1000],
+    [1000, 1000],
+    [1300, 1300],
+  ]) {
+    const s = fixture();
+    s.players[0].cash = cash;
+    drawCard(s, "J18");
+    assert.equal(s.players[0].power, cash < 1000 ? 30 : 0);
+    drawCard(s, "J03");
+    assert.equal(s.players[0].cash, expected);
+  }
+  const s = fixture();
+  s.lots[6] = { owner: 0, level: 1 };
+  for (let count = 0; count <= 4; count++) {
+    const before = s.players[0].cash;
+    drawCard(s, "J04");
+    assert.equal(s.players[0].cash - before, count === 0 ? 500 : count <= 3 ? 200 : 0);
+    s.lots[2 * count + 1] = { owner: 0, level: 1, grey: true };
+  }
+});
+
+test("破格提拔和履职不力只比较在场玩家，区分并列与单独领先", () => {
+  const s = fixture();
+  const [a, b, c] = s.players;
+  c.out = true;
+  c.power = 1000;
+  for (const [power, other, after] of [
+    [0, 0, 30],
+    [29, 100, 30],
+    [30, 100, 50],
+    [60, 61, 61],
+    [60, 60, 60],
+    [62, 60, 62],
+  ]) {
+    a.power = power;
+    b.power = other;
+    drawCard(s, "J12");
+    assert.equal(a.power, after);
+  }
+  a.power = b.power = 100;
+  drawCard(s, "M15");
+  assert.equal(a.power, 100);
+  b.power = 99;
+  drawCard(s, "M15");
+  assert.equal(a.power, 85);
+  s.lots[1] = { owner: 0, level: 4, grey: true };
+  a.power = 100;
+  drawCard(s, "M15");
+  assert.equal(a.power, 100);
+});
+
+test("全面竣工不计交通设施，三处满级和全部满级奖励不叠加", () => {
+  const s = fixture();
+  s.lots[6] = { owner: 0, level: 1 };
+  for (const id of [1, 3, 5, 7]) s.lots[id] = { owner: 0, level: id <= 3 ? 4 : 3, grey: id === 1 };
+  for (const [id, gain] of [
+    [1, 0],
+    [5, 300],
+    [7, 600],
+  ]) {
+    s.lots[id].level = 4;
+    const before = s.players[0].cash;
+    drawCard(s, "J30");
+    assert.equal(s.players[0].cash - before, gain);
+  }
+});
+
+test("按比例扣权遵循门槛、四舍五入和单次上限", () => {
+  const s = fixture(),
+    p = s.players[0];
+  for (const [before, m12, m13] of [
+    [0, 0, 0],
+    [85, 26, 0],
+    [100, 30, 0],
+    [101, 30, 1],
+    [200, 60, 50],
+    [260, 60, 80],
+    [4000, 60, 80],
+  ]) {
+    for (const [code, loss] of [
+      ["M12", m12],
+      ["M13", m13],
+    ]) {
+      p.power = before;
+      drawCard(s, code);
+      assert.equal(p.power, before - loss);
+    }
+  }
+});
+
+test("保密失误只执行一项，权力最低为零", () => {
+  const s = fixture(),
+    p = s.players[0];
+  p.shield = true;
+  p.power = 10;
+  for (const expected of [10, 2, 0]) {
+    drawCard(s, "M39");
+    assert.equal(p.shield, false);
+    assert.equal(p.power, expected);
+  }
+});

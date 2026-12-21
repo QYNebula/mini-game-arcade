@@ -1,4 +1,4 @@
-import { cards } from "./cards.mjs?v=9";
+import { cards } from "./cards.mjs?v=10";
 export { cards };
 const deckEdition = 2;
 export const cardCode = (type, i) => (type === "good" ? "J" : "M") + String(i + 1).padStart(2, "0");

@@ -1,4 +1,4 @@
-import { network, tabs, lobby, roomMenu } from "./online.mjs?v=9";
+import { network, tabs, lobby, roomMenu } from "./online.mjs?v=10";
 import { timing } from "./timing.mjs?v=6";
 import {
   startCamera,
@@ -9,7 +9,7 @@ import {
   resetCamera,
   focusModels,
   showRegions,
-} from "./camera.mjs?v=9";
+} from "./camera.mjs?v=10";
 import { modelIndex } from "./buildings.mjs?v=6";
 import {
   map,
@@ -33,8 +33,8 @@ import {
   cardCode,
   profiles,
   assetCost,
-} from "./rules.mjs?v=9";
-import { decide } from "./bot.mjs?v=9";
+} from "./rules.mjs?v=10";
+import { decide } from "./bot.mjs?v=10";
 import { icon, seal, marker, terminal, special, colors, districts, house, die } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 const key = "tycoon";

@@ -1,5 +1,5 @@
 import { timing } from "./timing.mjs?v=6";
-import { map, station, toll, stationDue } from "./rules.mjs?v=9";
+import { map, station, toll, stationDue } from "./rules.mjs?v=10";
 import { initModels, modelIndex } from "./buildings.mjs?v=6";
 import { colors, special } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);

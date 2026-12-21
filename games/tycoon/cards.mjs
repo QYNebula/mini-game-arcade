@@ -3,11 +3,15 @@ export const cards = {
   good: [
     ["招商成功", "获得 300 万。", (c) => c.gain(300)],
     ["年终分红", "获得现有现金的 10%，最多 500 万。", (c) => c.gain(Math.min(500, c.percent(c.p.cash, 10)))],
-    ["周转补贴", "现金低于 500 万时，补足至 500 万。", (c) => c.gain(500 - c.p.cash, "现金已达到 500 万")],
+    [
+      "周转补贴",
+      "现金不足 1,000 万时，补足至 1,000 万，最多补贴 500 万。",
+      (c) => c.gain(Math.min(500, 1000 - c.p.cash), "现金已达到 1,000 万"),
+    ],
     [
       "返乡创业",
-      "没有普通产业时，获得 500 万启动金。",
-      (c) => c.need(!c.lots.length, "已有普通产业") && c.gain(500),
+      "没有普通产业时获得 500 万，有 1 至 3 处时获得 200 万。",
+      (c) => c.need(c.lots.length <= 3, "普通产业超过三处") && c.gain(c.lots.length ? 200 : 500),
     ],
     [
       "连锁经营",
@@ -38,8 +42,11 @@ export const cards = {
     ["年度表彰", "权力增加 15 点。", (c) => c.power(15)],
     [
       "破格提拔",
-      "权力低于 30 点时，直接升至 30 点。",
-      (c) => c.need(c.p.power < 30, "权力已达到 30 点") && c.power(30 - c.p.power),
+      "权力低于 30 点时升至 30 点。否则若落后，增加至多 20 点，不超过场上最高权力。",
+      (c) => {
+        const gap = Math.max(...c.players.map((p) => p.power)) - c.p.power;
+        c.power(c.p.power < 30 ? 30 - c.p.power : Math.min(20, gap), "已是场上最高权力");
+      },
     ],
     [
       "基层调研",
@@ -64,8 +71,8 @@ export const cards = {
     ],
     [
       "临危受命",
-      "现金少于 300 万，权力增加 30 点。",
-      (c) => c.need(c.p.cash < 300, "现金已达到 300 万") && c.power(30),
+      "现金少于 1,000 万时，权力增加 30 点。",
+      (c) => c.need(c.p.cash < 1000, "现金已达到 1,000 万") && c.power(30),
     ],
     [
       "平步青云",
@@ -141,9 +148,9 @@ export const cards = {
     ],
     [
       "全面竣工",
-      "名下有至少三处普通产业且均为四级，获得 600 万。",
+      "名下至少三处普通产业满级才领奖。普通产业全部满级领 600 万，否则领 300 万。",
       (c) =>
-        c.need(c.lots.length >= 3 && !c.unfinished.length, "需至少三处普通产业且全部满级") && c.gain(600),
+        c.need(c.levels(4).length >= 3, "满级普通产业不足三处") && c.gain(c.unfinished.length ? 300 : 600),
     ],
     [
       "打个招呼",
@@ -312,17 +319,29 @@ export const cards = {
       (c) => c.pay(Math.min(320, (c.rail + c.air) * 80), "没有交通设施"),
     ],
     ["通报批评", "权力减少 10 点。", (c) => c.power(-10)],
-    ["靠山落马", "失去当前权力的 30%。", (c) => c.power(-c.percent(c.p.power, 30), "应扣权力不足 1 点")],
+    [
+      "靠山落马",
+      "失去当前权力的 30%，最多失去 60 点。",
+      (c) => c.power(-Math.min(60, c.percent(c.p.power, 30)), "应扣权力不足 1 点"),
+    ],
     [
       "功高震主",
-      "权力超过 100 点时，失去超出部分的一半。",
-      (c) => c.need(c.p.power > 100, "权力未超过 100 点") && c.power(-c.percent(c.p.power - 100, 50)),
+      "权力超过 100 点时，失去超出部分的一半，最多失去 80 点。",
+      (c) =>
+        c.need(c.p.power > 100, "权力未超过 100 点") &&
+        c.power(-Math.min(80, c.percent(c.p.power - 100, 50))),
     ],
     ["考核不合格", "系统掷一枚骰子，权力减少点数的 3 倍。", (c) => c.power(-3 * c.roll())],
     [
       "履职不力",
-      "名下没有普通产业时，权力减少 20 点。",
-      (c) => c.need(!c.lots.length, "已有普通产业") && c.power(-20),
+      "权力严格高于其他所有在场玩家且没有四级普通产业时，权力减少 15 点。",
+      (c) =>
+        c.need(
+          c.others.every((p) => p.power < c.p.power),
+          "权力未单独领先",
+        ) &&
+        c.need(!c.levels(4).length, "已有四级普通产业") &&
+        c.power(-15),
     ],
     [
       "跨区问责",
@@ -470,9 +489,10 @@ export const cards = {
     ],
     [
       "保密失误",
-      "若持有免租待遇，立即失去该待遇。",
+      "若持有免租待遇，立即失去该待遇。否则权力减少 8 点。",
       (c) => {
-        if (c.need(c.p.shield, "没有免租待遇")) c.p.shield = false;
+        if (c.p.shield) c.p.shield = false;
+        else c.power(-8);
       },
     ],
     [

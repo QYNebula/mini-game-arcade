@@ -270,3 +270,28 @@ test("机场抵达按服务端站点归属收费，双方同步，不可重复�
     assert.deepEqual(v.prompt, { op: "roll", who: 1 });
   }
 });
+
+test("联机按原牌堆顺序结算新版卡牌，两端收到一致的扣权上限和奖励", () => {
+  const { room, online, send } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state;
+  s.players[0].power = 1000;
+  s.players[0].cash = 800;
+  s.players[0].pos = 8;
+  s.players[1].pos = 2;
+  s.players[1].cash = 800;
+  s.decks.fate = [12];
+  s.decks.good = [2];
+  s.prompt = { op: "buy", who: 0, id: 1 };
+  s.queue = [
+    { op: "land", who: 0, id: 8 },
+    { op: "land", who: 1, id: 2 },
+  ];
+  assert.equal(send(0, { type: "play", key: "skip", revision: s.revision }), null);
+  for (const seat of ["0", "1"]) {
+    const v = view(room, seat, online).match.state;
+    assert.equal(v.players[0].power, 920);
+    assert.equal(v.players[1].cash, 1000);
+    assert.ok(!("decks" in v));
+  }
+});
