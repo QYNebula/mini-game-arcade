@@ -1,3 +1,6 @@
+import { collectLocal, collectOnline, readReviews } from "./reviews.js";
+export { TycoonReviews } from "./reviews.js";
+import { batch } from "../../games/tycoon/review.mjs";
 import { version as tycoonVersion } from "../../games/tycoon/rules.mjs";
 import { DurableObject } from "cloudflare:workers";
 import * as tycoon from "./tycoon-room.js";
@@ -38,7 +41,7 @@ function withHeaders(response, headers) {
   return wrapped;
 }
 
-async function body(request) {
+async function body(request, limit = 1024) {
   const type = request.headers.get("Content-Type") || "";
   if (!type.startsWith("application/json")) return null;
   // Limit the complete body, including chunked requests.
@@ -52,7 +55,7 @@ async function body(request) {
       const { value, done } = await reader.read();
       if (done) break;
       bytes += value.length;
-      if (bytes > 1024) {
+      if (bytes > limit) {
         await reader.cancel();
         return null;
       }
@@ -100,6 +103,10 @@ export default {
     const url = new URL(request.url);
     const handled = async () => {
       if (request.method === "OPTIONS") return new Response(null, { status: 204 });
+      if (url.pathname === "/api/tycoon/review") {
+        if (request.method === "POST") return collectLocal(request, env, await body(request, 32768));
+        if (request.method === "GET") return readReviews(request, env);
+      }
       if (request.method === "GET" && url.pathname === "/health") return json({ service: "arcade-rooms", version: 1, games: [...Object.keys(games), "tycoon"] });
       if (request.method === "POST" && url.pathname === "/api/rooms") {
         const data = await body(request);
@@ -196,13 +203,18 @@ export class GameRoom extends DurableObject {
     };
   }
 
-  saveTycoon(room, effects = []) {
+  saveTycoon(room, effects = [], events = []) {
     const now = Date.now();
     const online = (id) => this.isOnline(id);
     tycoon.reconcile(room, online, now);
     const at = tycoon.deadline(room, online, now);
     if (at !== null && at <= now && room.phase !== "playing") return this.closeRoom();
     this.ctx.storage.kv.put("room", room);
+    if (events.length && room.match) {
+      const data = batch(room.match.state, room.match.id, events);
+      this.ctx.waitUntil(collectOnline(this.env, { ...data, room: room.code })
+        .catch(() => console.warn("Tycoon review write failed")));
+    }
     this.ctx.waitUntil(at === null ? this.ctx.storage.deleteAlarm() : this.ctx.storage.setAlarm(at));
     for (const socket of this.ctx.getWebSockets()) {
       const id = socket.deserializeAttachment()?.id;
@@ -470,9 +482,10 @@ export class GameRoom extends DurableObject {
       }
       const online = (id) => this.isOnline(id);
       const effects = [];
-      const error = tycoon.update(room, person.id, action, online, Date.now(), effects);
+      const events = [];
+      const error = tycoon.update(room, person.id, action, online, Date.now(), effects, events);
       if (error) return send(socket, { type: "error", message: error, room: tycoon.view(room, person.id, online) });
-      return this.saveTycoon(room, effects);
+      return this.saveTycoon(room, effects, events);
     }
     if (action.type === "leave") return this.leave(room, person);
     const error = this.update(room, person, action);
@@ -505,8 +518,9 @@ export class GameRoom extends DurableObject {
       const effects = [];
       const online = (id) => this.isOnline(id);
       tycoon.reconcile(room, online, now);
-      tycoon.wake(room, online, now, effects);
-      return this.saveTycoon(room, effects);
+      const events = [];
+      tycoon.wake(room, online, now, effects, events);
+      return this.saveTycoon(room, effects, events);
     }
     if (room.phase === "playing" && !this.paused(room) && room.match.aiAt && room.match.aiAt <= now) {
       const game = games[room.game];

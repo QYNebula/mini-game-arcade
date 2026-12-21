@@ -7,9 +7,18 @@
   "preview_urls": false,
   "routes": [{ "pattern": "rooms.hmarcade.dpdns.org", "custom_domain": true }],
   "durable_objects": {
-    "bindings": [{ "name": "ROOMS", "class_name": "GameRoom" }]
+    "bindings": [
+      { "name": "ROOMS", "class_name": "GameRoom" },
+      { "name": "REVIEWS", "class_name": "TycoonReviews" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["GameRoom"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["GameRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["TycoonReviews"] }
+  ],
+  "ratelimits": [
+    { "name": "REVIEW_LIMIT", "namespace_id": "37124", "simple": { "limit": 120, "period": 60 } }
+  ],
   "vars": {
     "ROOM_ORIGINS": "https://qynebula.github.io,https://fingertip-game-lobby.qynebula.chatgpt.site"
   }

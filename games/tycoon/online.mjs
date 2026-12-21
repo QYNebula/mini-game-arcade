@@ -154,6 +154,7 @@ export function network({ prepare, local, render, offline }) {
       header("在线模式 · 2 至 4 人", "联机房间") +
       '<div class="pad">' +
       tabs(true) +
+      '<p class="caption">联机操作按房间记录，供开发者复盘，保留 7 天。</p>' +
       button("create", "创建房间", "primary") +
       '<form id="join"><label for="room-code">房间号</label><div class="row"><input id="room-code" name="code" maxlength="6" autocomplete="off" placeholder="6 位房间号" required><button class="mini">加入</button></div>' +
       '<details class="recovery"><summary>换设备续玩</summary><input id="recovery" type="password" maxlength="12" autocomplete="off" placeholder="个人续玩密钥"></details></form>' +

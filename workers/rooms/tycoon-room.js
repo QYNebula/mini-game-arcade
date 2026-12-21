@@ -1,7 +1,8 @@
 // Long-running games have their own clock and reconnect policy. Board-game
 // resignations and the five-minute disconnect grace period do not apply here.
 import { duration } from "../../games/tycoon/timing.mjs";
-import { create, step } from "../../games/tycoon/rules.mjs";
+import { initial, observedStep } from "../../games/tycoon/review.mjs";
+import { create } from "../../games/tycoon/rules.mjs";
 import { decide } from "../../games/tycoon/bot.mjs";
 
 const checkpoint = 300000;
@@ -48,16 +49,19 @@ export function view(room, id, online, effects = []) {
 
 // Resolve automatic events with the decision that caused them. This keeps a
 // roll, movement, card chain and resulting prompt in a single durable write.
-function advance(room, key, now, effects) {
+function advance(room, key, now, effects, events) {
   const m = room.match,
     s = m.state;
+  // Existing rooms can start collecting mid-game. Never infer earlier actions.
+  if (events && !m.reviewStarted) events.push(initial(s));
   const selling = s.prompt.op === "debt",
     startRevision = s.revision;
   do {
-    if (!step(s, key, now)) return false;
+    if (!observedStep(s, key, now, events, room.seats[s.prompt?.who]?.delegated)) return false;
     if (s.fx) effects.push(s.fx);
     key = null;
   } while (s.winner === null && !s.prompt);
+  if (events) m.reviewStarted = true;
   if (s.winner !== null) room.phase = "finished";
   const playback = effects.reduce((total, fx) => total + duration(fx), 0);
   m.playedUntil = now + playback;
@@ -66,7 +70,7 @@ function advance(room, key, now, effects) {
   m.aiAt = 0;
   return true;
 }
-export function update(room, who, a, online, now, effects) {
+export function update(room, who, a, online, now, effects, events) {
   const host = room.host === who,
     i = a.seat,
     seat = room.seats[i],
@@ -92,7 +96,8 @@ export function update(room, who, a, online, now, effects) {
         state.players[players[0]].name = "玩家" + (players[0] + 1);
         state.log[0].text = "出发顺序 · " + state.order.map((i) => state.players[i].name).join(" → ");
       }
-      room.match = { id: crypto.randomUUID(), state, aiAt: 0 };
+      room.match = { id: crypto.randomUUID(), state, aiAt: 0, reviewStarted: !!events };
+      events?.push(initial(state));
       room.phase = "playing";
       room.hold = false;
     } else return "请确认房主权限和座位状态。";
@@ -117,7 +122,7 @@ export function update(room, who, a, online, now, effects) {
     s.prompt?.who === indexOf(room, who) &&
     a.revision === s.revision &&
     typeof a.key === "string" &&
-    advance(room, a.key, now, effects)
+    advance(room, a.key, now, effects, events)
   ) {
     return null;
   } else return "当前无法操作，已同步最新进度。";
@@ -147,11 +152,11 @@ export function deadline(room, online, now) {
   if (room.vacantSince == null) times.push(now + checkpoint);
   return times.length ? Math.min(...times) : null;
 }
-export function wake(room, online, now, effects) {
+export function wake(room, online, now, effects, events) {
   if (room.phase !== "playing") return;
   const m = room.match,
     q = m.state.prompt;
-  if (q.op === "debt" && q.until <= now) advance(room, "auto", now, effects);
+  if (q.op === "debt" && q.until <= now) advance(room, "auto", now, effects, events);
   else if (m.aiAt && m.aiAt <= now && !paused(room, online) && computer(room.seats[q.who]))
-    advance(room, decide(m.state), now, effects);
+    advance(room, decide(m.state), now, effects, events);
 }

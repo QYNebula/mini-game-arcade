@@ -1,4 +1,14 @@
-import { network, tabs, lobby, roomMenu } from "./online.mjs?v=10";
+import { observedStep } from "./review.mjs?v=1";
+import {
+  sharing,
+  setSharing,
+  openReview,
+  enqueue,
+  reviewLabel,
+  flushReviews,
+  releaseBuffer,
+} from "./review-client.mjs?v=1";
+import { network, tabs, lobby, roomMenu } from "./online.mjs?v=11";
 import { timing } from "./timing.mjs?v=6";
 import {
   startCamera,
@@ -17,7 +27,6 @@ import {
   cities,
   kinds,
   create,
-  step,
   choices,
   holdings,
   version,
@@ -79,11 +88,16 @@ function read() {
 }
 function save() {
   if (room) return;
-  saveFailed = !arcadeSaves.write(key, {
+  const snapshot = {
     version,
     summary: state.winner === null ? "第 " + state.round + " 轮 · " + state.players.length + " 人" : "已结束",
     state,
-  });
+  };
+  saveFailed = !arcadeSaves.write(key, snapshot);
+  if (saveFailed) {
+    releaseBuffer();
+    saveFailed = !arcadeSaves.write(key, snapshot);
+  }
   if (!saveFailed && location.search && location.protocol.startsWith("http"))
     history.replaceState(null, "", location.pathname);
 }
@@ -103,6 +117,7 @@ function reset() {
   chooseCity(null);
 }
 function setup() {
+  flushReviews();
   reset();
   state = null;
   document.body.classList.remove("playing");
@@ -142,6 +157,9 @@ function setup() {
       )
       .join("") +
     '<p class="note">每人携 3,500 万分区出发，随机决定先后。坚持到最后一人。地图中的建筑为预览，开局后全部开放。</p>' +
+    '<label class="caption"><input type="checkbox" data-sharing ' +
+    (sharing() ? "checked" : "") +
+    "> 分享本局匿名操作供平衡分析，保留 7 天</label>" +
     btn(icon("die") + "开始游戏", "data-new", "primary") +
     (saved && saved.winner === null
       ? btn("继续第 " + saved.round + " 轮 · " + saved.players.length + " 人", "data-resume")
@@ -152,6 +170,7 @@ function setup() {
 function start(s) {
   reset();
   state = s;
+  openReview(state);
   document.body.classList.add("playing");
   save();
   $("feed").hidden = false;
@@ -696,7 +715,9 @@ function draw() {
       badge(s.players[s.winner]) +
       ' 获胜</h2><p class="note">其余玩家均已出局。共历经 ' +
       s.round +
-      " 轮。</p>" +
+      " 轮。" +
+      (!room ? reviewLabel(s) : "") +
+      "</p>" +
       (room ? btn("房间选项", "data-room", "primary") : btn("返回准备", "data-menu", "primary"));
   } else if (room && paused) {
     const absent = room.seats.flatMap((seat, i) =>
@@ -719,6 +740,7 @@ function draw() {
     action =
       '<h2>对局已暂停</h2><p class="note">' +
       (saveFailed ? "存档失败，请勿离开。" : "已保存到此浏览器。") +
+      reviewLabel(s) +
       "</p>" +
       btn("继续游戏", "data-pause", "primary") +
       btn("返回准备", "data-menu");
@@ -900,8 +922,10 @@ async function act(k) {
   }
   clearTimeout(timer);
   const token = generation;
-  if (!step(state, k)) return schedule();
+  const events = sharing() ? [] : null;
+  if (!observedStep(state, k, Date.now(), events)) return schedule();
   save();
+  if (events) enqueue(state, events);
   busy = true;
   $("desk")
     .querySelectorAll("[data-key],[data-pause]")
@@ -932,6 +956,7 @@ function countdown() {
 }
 setInterval(countdown, 250);
 $("desk").onchange = (e) => {
+  if (e.target.hasAttribute("data-sharing")) setSharing(e.target.checked);
   if (e.target.hasAttribute("data-seat")) human[Number(e.target.dataset.seat)] = e.target.value === "human";
 };
 function newGame() {
@@ -992,6 +1017,7 @@ document.addEventListener("click", (e) => {
   }
   if ("pause" in d && !busy) {
     paused = !paused;
+    if (paused) flushReviews();
     draw();
     schedule();
   }
@@ -1002,11 +1028,12 @@ $("close").onclick = () => modal.close();
 $("history").onclick = () =>
   dialog(
     "最近 80 条动态",
-    state.log
-      .slice()
-      .reverse()
-      .map((e) => '<div class="entry"><small>第 ' + e.round + " 轮</small>" + e.text + "</div>")
-      .join(""),
+    (!room && reviewLabel(state) ? "<p>" + reviewLabel(state) + "</p>" : "") +
+      state.log
+        .slice()
+        .reverse()
+        .map((e) => '<div class="entry"><small>第 ' + e.round + " 轮</small>" + e.text + "</div>")
+        .join(""),
   );
 function initMusic() {
   const music = $("music"),
@@ -1076,7 +1103,7 @@ $("rules").onclick = () =>
     "玩法手册",
     `
 <h3>最后一人获胜</h3>每人从 3,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
-<h3>查看地图</h3>极简 2D、2.5D、3D 可随时切换，仅影响本机。极简模式下，地块色条和编号表示业主，填色段数表示等级，斜纹表示灰产。竖屏时棋盘自动转向，行进顺序不变。全图分六市，每市 12 格，金线分界。点城市铭牌查看范围，再点一次或点空白取消。城市牌判定期间自动展示范围，结束后恢复视角。小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
+<h3>对局复盘</h3>为分析游戏平衡，记录每局的席位、行动、掷骰、卡牌和资产变化。联机按房间号记录。本地可在开局前关闭分享，离线时暂存，联网后补传。开发者可按复盘号查询，最近一次上传后保留 7 天，不含续玩密钥。<h3>查看地图</h3>极简 2D、2.5D、3D 可随时切换，仅影响本机。极简模式下，地块色条和编号表示业主，填色段数表示等级，斜纹表示灰产。竖屏时棋盘自动转向，行进顺序不变。全图分六市，每市 12 格，金线分界。点城市铭牌查看范围，再点一次或点空白取消。城市牌判定期间自动展示范围，结束后恢复视角。小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。再次落在自家产业可升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
 <h3>过路费</h3>基础租金为现值的 40%。白产按 100% 加业主权力 × 0.2 个百分点，最高 120%。灰产按 100% 加（业主权力 − 来客权力）× 0.6 个百分点，最低 50%，最高 225%。最终四舍五入到万。服刑期间仍收租，灰产停业时保留免租待遇。点「租金」看自己的应付金额，点自家产业看其他玩家各自应付的金额，点对手产业看自己的过路费和收购价。
 <h3>先付租，再收购</h3>落在他人普通产业上，付清过路费或免租后均可选择收购。买方权力高于、等于、低于业主时，收购价分别为现值的 100%、110%、120%。原业主获得现值，超出部分交给系统。例如现值 500 万，低权买家支付 600 万，其中原业主得 500 万，系统收 100 万。收购后重置为一级，新业主重新选白产或灰产。当次不能再升级。可在收购时变卖普通产业筹资，放弃收购也不退回已卖资产。
 <h3>移动与收入</h3>步行或高铁经过、抵达个人旗帜时固定收入 800 万，再选 500 万或 40 权力，正好抵达不重复领收入格奖励。其他收入格按格内金额或权力二选一。高速免费再掷一枚骰子。直接传送不领奖。
