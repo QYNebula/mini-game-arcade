@@ -25,9 +25,9 @@ const streets = [
 ];
 // Streets and prices follow lot order within each city. Home flags overlay the board.
 const spaces = {
-  income: [4, 14, 28, 40, 50, 64],
-  good: [2, 16, 34, 38, 54, 62],
-  fate: [26, 52, 68],
+  income: [4, 16, 28, 40, 52, 64],
+  good: [2, 15, 35, 38, 54, 63],
+  fate: [26, 51, 69],
   rail: [6, 18, 42, 66],
   air: [12, 60],
   road: [30],
@@ -36,16 +36,16 @@ const spaces = {
 export function homes(count) {
   return { 2: [0, 36], 3: [0, 24, 48], 4: [0, 14, 36, 50] }[count];
 }
-// New lots cost 300 万. Existing lots retain their names and prices.
+// One 1,000 万 landmark seven steps from each corner.
 const prices = [
   [300, 200, 500, 100, 1000, 300, 200, 300, 300],
-  [300, 200, 800, 100, 300, 500, 300],
+  [300, 200, 500, 100, 300, 1000, 300],
   [300, 200, 500, 100, 800, 300, 300, 500],
   [300, 200, 500, 100, 1000, 300, 200, 300],
-  [300, 300, 200, 800, 100, 300, 500, 300, 300],
+  [300, 300, 200, 500, 100, 300, 1000, 300, 300],
   [200, 500, 100, 800, 300, 500],
 ];
-export const version = 5;
+export const version = 6;
 export const map = cities.flatMap((city, d) => {
   const row = Array.from(
     { length: 12 },
@@ -57,6 +57,7 @@ export const map = cities.flatMap((city, d) => {
     const lot = kind === "lot" ? nextLot++ : -1;
     return {
       id: 12 * d + j,
+      landmark: kind === "lot" && prices[d][lot] === 1000,
       city,
       d,
       kind,
@@ -76,35 +77,32 @@ export function stationDue(s, id, p) {
 }
 export const assetCost = (id, level = 1) => (map[id].price * [0, 100, 50, 80, 120][level]) / 100;
 export const value = (id, a) => (map[id].price * [0, 100, 150, 230, 350][a.level]) / 100;
-export const rent = (id, a) => (value(id, a) * 40) / 100;
-export const multiplier = (grey, owner, visitor) =>
-  grey ? Math.max(50, Math.min(225, 100 + (owner - visitor) * 0.6)) : Math.min(120, 100 + owner * 0.2);
+// Base rents as percentages of initial land price, rounded only after power adjustment.
+export const rent = (id, a) => (map[id].price * [0, 40, 90, 190, 350][a.level]) / 100;
+// Scale to basis points to keep exact half-wan amounts on the correct side
+// of rounding (e.g. 1750 × 64.6% = 1130.5). Do not round the square root.
+function rateBps(grey, owner, visitor) {
+  const gap = owner - visitor;
+  const premium = grey ? 300 + gap * (gap >= 0 ? 25 : 15) : 0;
+  return Math.max(5000, Math.min(22500, 10000 + 120 * Math.sqrt(owner) + premium));
+}
+export function multiplier(grey, owner, visitor) {
+  return rateBps(grey, owner, visitor) / 100;
+}
 export function toll(s, id, visitor) {
   const a = s.lots[id],
     owner = s.players[a.owner];
   const base = rent(id, a),
-    pct = multiplier(a.grey, owner.power, visitor.power);
+    bps = rateBps(a.grey, owner.power, visitor.power);
   const frozen = a.grey && s.tick < s.freeze;
-  const sum = frozen || owner.id === visitor.id ? 0 : Math.round((base * pct) / 100);
-  return { base, pct, sum, frozen, due: visitor.shield ? 0 : sum };
-}
-// The previous owner receives the current value. Only the buyer pays the surcharge.
-export function acquisition(s, id, buyer) {
-  const lot = s.lots[id];
-  if (!lot || map[id]?.kind !== "lot" || lot.owner === buyer.id) return null;
-  const owner = s.players[lot.owner];
-  const rate = buyer.power > owner.power ? 100 : buyer.power === owner.power ? 110 : 120;
-  const base = value(id, lot);
-  const total = Math.round((base * rate) / 100);
-  return { rate, base, fee: total - base, total };
-}
-export function quote(s, id, p) {
-  return acquisition(s, id, p)?.total ?? null;
+  const sum = frozen || owner.id === visitor.id ? 0 : Math.round((base * bps) / 10000);
+  return { base, pct: bps / 100, sum, frozen, due: visitor.shield ? 0 : sum };
 }
 export const holdings = (s, p) => map.filter((t) => s.lots[t.id]?.owner === p.id);
 // Ordinary industries exclude stations, even when a station has an owner.
 export const owned = (s, p) => holdings(s, p).filter((t) => t.kind === "lot");
 const alive = (s) => s.players.filter((p) => !p.out);
+export const homeReward = (s) => (s.players.length > 2 && alive(s).length === 2 ? 400 : 800);
 function rand(s, n) {
   s.seed = (Math.imul(1664525, s.seed) + 1013904223) >>> 0;
   return Math.floor((s.seed / 4294967296) * n);
@@ -265,10 +263,7 @@ function debt(s, p, q, key, now) {
       if (p.cash < q.sum) sell(s, p, t.id, false);
     }
   }
-  if (q.funding) {
-    ask(s, "acquire", p, { id: q.id, raised: true });
-    log(s, p.name + "结束筹款，现金 " + p.cash + " 万");
-  } else settle(s, p, q, now, key === "quit");
+  settle(s, p, q, now, key === "quit");
 }
 export function worth(s, p) {
   return holdings(s, p).reduce((n, t) => n + value(t.id, s.lots[t.id]), p.cash);
@@ -510,12 +505,11 @@ function tile(s, p, t, source) {
           { frozen, sum, due } = toll(s, t.id, p);
         const shield = sum > 0 && p.shield;
         if (shield) p.shield = false;
-        push(s, job("acquire", p, { id: t.id }));
         const detail = frozen
           ? "巡视停业，本次免租"
           : shield
             ? "已使用一次免租待遇"
-            : "收购价 " + quote(s, t.id, p) + " 万";
+            : (a.grey ? "灰产" : "白产") + " · " + a.level + " 级";
         const title =
           t.name +
           " · " +
@@ -543,12 +537,10 @@ function execute(s, q, now) {
       break;
     case "income":
       if (q.bonus) {
-        p.cash += 800;
-        log(s, p.name + "经过个人起点，固定到账 800 万");
+        const amount = homeReward(s);
+        p.cash += amount;
+        log(s, p.name + "经过个人起点，固定到账 " + amount + " 万");
       }
-      s.prompt = q;
-      break;
-    case "acquire":
       s.prompt = q;
       break;
     case "charge":
@@ -556,7 +548,7 @@ function execute(s, q, now) {
       break;
   }
 }
-// The guaranteed 800 is credited before presenting the home choice.
+// The guaranteed income is credited before presenting the home choice.
 const homeChoice = { cash: 500, points: 40 };
 export function incomeChoice(q) {
   return q.bonus ? homeChoice : map[q.id];
@@ -580,13 +572,6 @@ export function choices(s) {
       return [make("white", "购买白产", map[id].price), make("grey", "购买灰产", map[id].price), skip];
     case "upgrade":
       return [make("up", "升级至 " + (a.level + 1) + " 级", assetCost(id, a.level + 1)), skip];
-    case "acquire": {
-      const cost = quote(s, id, p);
-      if (cost == null) return [skip];
-      const options = [make("takeWhite", "收购为一级白产", cost), make("takeGrey", "收购为一级灰产", cost)];
-      if (!s.prompt.raised && owned(s, p).length) options.push(make("fund", "变卖普通产业筹款"));
-      return [...options, skip];
-    }
     case "bail":
       return [make("pay", "支付保释金", 100), make("skip", "服刑一回合")];
     case "station":
@@ -612,7 +597,6 @@ export function choices(s) {
         if (lot.level > 1) rows.unshift(make("cut:" + t.id, "降一级 · +" + proceeds(s, t.id, true) + " 万"));
         return rows;
       });
-      if (s.prompt.funding) return [...list, make("confirm", "结束筹款")];
       return [
         ...list,
         p.cash >= sum ? make("confirm", "确认支付") : make("auto", "自动变卖并支付"),
@@ -693,22 +677,9 @@ function transition(s, key, now) {
       debt(s, p, q, key, now);
       break;
     case "buy":
-    case "upgrade":
-    case "acquire": {
+    case "upgrade": {
       if (key === "skip") break;
-      const a = s.lots[q.id];
-      if (key === "fund") {
-        ask(s, "debt", p, { id: q.id, funding: true, sum: 0, until: now + 60000 });
-        break;
-      }
-      let receipt = "";
-      if (q.op === "acquire") {
-        const { base, fee } = acquisition(s, q.id, p);
-        const seller = s.players[a.owner];
-        seller.cash += base;
-        receipt = "，" + seller.name + "收取 " + base + " 万" + (fee ? "，系统收取 " + fee + " 万" : "");
-        s.lots[q.id] = { owner: p.id, grey: key === "takeGrey", level: 1 };
-      } else if (key === "up") a.level++;
+      if (key === "up") s.lots[q.id].level++;
       else s.lots[q.id] = { owner: p.id, grey: key === "grey", level: 1 };
       s.fx = { kind: "build", id: q.id, who: p.id };
       log(
@@ -717,13 +688,12 @@ function transition(s, key, now) {
           "花 " +
           c.cost +
           " 万" +
-          (q.op === "acquire" ? "收购" : key === "up" ? "升级" : "买入") +
+          (key === "up" ? "升级" : "买入") +
           map[q.id].name +
           "（" +
           (s.lots[q.id].grey ? "灰产" : "白产") +
           s.lots[q.id].level +
-          "级）" +
-          receipt,
+          "级）",
       );
       break;
     }

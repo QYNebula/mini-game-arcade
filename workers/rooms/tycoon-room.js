@@ -2,8 +2,20 @@
 // resignations and the five-minute disconnect grace period do not apply here.
 import { duration } from "../../games/tycoon/timing.mjs";
 import { initial, observedStep } from "../../games/tycoon/review.mjs";
-import { create } from "../../games/tycoon/rules.mjs";
+import { migrateSave } from "../../games/tycoon/migrate.mjs";
+import { create, version } from "../../games/tycoon/rules.mjs";
 import { decide } from "../../games/tycoon/bot.mjs";
+
+// Split the review at the rules change. Never append new rent data to the old match.
+export function upgradeRoom(room) {
+  if (room.economy !== 5) return;
+  room.economy = version;
+  if (!room.match) return;
+  migrateSave(room.match.state);
+  room.match.reviewStarted = false;
+  room.match.id = crypto.randomUUID();
+  if (room.match.state.winner != null) room.phase = "finished";
+}
 
 const checkpoint = 300000;
 const vacantLifetime = 86400000;

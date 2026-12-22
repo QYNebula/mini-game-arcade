@@ -2,9 +2,20 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { pathToFileURL } from "node:url";
+import { fromV5 } from "../../games/tycoon/migrate.mjs";
 import { map } from "../../games/tycoon/rules.mjs";
 
-export function summarize(events, humans) {
+export function summarize(events, humans, edition = 4) {
+  const street = (id) => map[edition === 3 ? fromV5(id) : id];
+  const levels = () =>
+    Array.from({ length: 4 }, (_, i) => ({
+      level: i + 1,
+      investments: 0,
+      spent: 0,
+      visits: 0,
+      due: 0,
+      received: 0,
+    }));
   const players = humans.map((h, i) => ({
     seat: i + 1,
     human: !!h,
@@ -13,6 +24,8 @@ export function summarize(events, humans) {
     missedTurns: 0,
     delegated: 0,
     homeRewards: 0,
+    fixedIncome: 0,
+    construction: { white: levels(), grey: levels() },
     incomeChoices: 0,
     powerChoices: 0,
     possiblePower: 0,
@@ -53,6 +66,13 @@ export function summarize(events, humans) {
     if (e.by === "delegate") actor.delegated++;
     if (e.op === "bail" && e.key === "skip") actor.missedTurns++;
     if (e.card) actor.cards++;
+    if (e.fixed) actor.fixedIncome += e.fixed;
+    if (e.invest) {
+      const [level, grey, spent] = e.invest;
+      const row = actor.construction[grey ? "grey" : "white"][level - 1];
+      row.investments++;
+      row.spent += spent;
+    }
     if (e.income) {
       const [cash, power, home] = e.income;
       actor.incomeChoices++;
@@ -65,8 +85,13 @@ export function summarize(events, humans) {
     }
     if (e.rent) {
       const [owner, , grey, , , , due, waiver] = e.rent;
-      const kind = map[e.id].kind === "lot" ? (grey ? "grey" : "white") : "traffic";
+      const kind = street(e.id).kind === "lot" ? (grey ? "grey" : "white") : "traffic";
       const record = players[owner][kind];
+      if (kind !== "traffic") {
+        const row = players[owner].construction[kind][e.rent[1] - 1];
+        row.visits++;
+        row.due += due;
+      }
       record.visits++;
       record.waived += Number(waiver !== 0);
       record.due += due;
@@ -82,8 +107,11 @@ export function summarize(events, humans) {
       if (owner >= 0) {
         actor.paidRent += paid;
         players[owner].receivedRent += paid;
-        const kind = map[e.id].kind === "lot" ? (lots.get(e.id)?.[3] ? "grey" : "white") : "traffic";
+        const kind = street(e.id).kind === "lot" ? (lots.get(e.id)?.[3] ? "grey" : "white") : "traffic";
         players[owner][kind].received += paid;
+        const lot = lots.get(e.id);
+        if (kind !== "traffic" && lot?.[1] === owner)
+          players[owner].construction[kind][lot[2] - 1].received += paid;
         const tile = properties.get(owner + "/" + e.id);
         if (tile) tile.received += paid;
       }
@@ -97,7 +125,7 @@ export function summarize(events, humans) {
       transfers.push({
         round: e.round,
         rev: e.rev,
-        property: map[e.id].name,
+        property: street(e.id).name,
         seller: seller + 1,
         buyer: e.who + 1,
         powerGap: e.seats[e.who][1] - e.seats[seller][1],
@@ -113,7 +141,7 @@ export function summarize(events, humans) {
           properties.set(k, {
             seat: owner + 1,
             id,
-            name: map[id].name,
+            name: street(id).name,
             firstRound: e.round,
             visits: 0,
             waived: 0,
@@ -205,7 +233,7 @@ async function main() {
     after = page.next;
   } while (after != null);
   const events = [...rows.values()].sort((a, b) => a.rev - b.rev);
-  const report = summarize(events, JSON.parse(meta.humans));
+  const report = summarize(events, JSON.parse(meta.humans), meta.edition);
   if (mode === "raw") console.log(JSON.stringify({ meta, events }));
   else if (mode === "full") console.log(JSON.stringify({ meta, ...report }));
   else console.log(JSON.stringify({ meta, gaps: report.gaps, players: report.players }, null, 2));

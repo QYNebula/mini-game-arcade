@@ -6,7 +6,9 @@ const ops = new Set(
   "start turn roll walk land charge income buy upgrade acquire debt station depart bail air rail".split(" "),
 );
 const fields = new Set(
-  "rev round op who by winner seats order lots key id source income rent offer charge roll card".split(" "),
+  "rev round op who by winner seats order lots key id source income rent offer invest fixed charge roll card".split(
+    " ",
+  ),
 );
 const keys =
   /^(?:roll|cash|power|white|grey|up|skip|takeGrey|takeWhite|fund|pay|station|train|confirm|auto|quit|(?:cut|sell|fly):[0-9]{1,2})$/;
@@ -38,10 +40,22 @@ function valid(e, n) {
     ["roll", 2],
     ["income", 3],
     ["offer", 4],
+    ["invest", 3],
     ["rent", 8],
     ["charge", 6],
   ])
     if (name in e && !list(e[name], size)) return false;
+  if ("fixed" in e && (e.op !== "income" || ![400, 800].includes(e.fixed))) return false;
+  if (
+    e.invest &&
+    (e.id == null ||
+      !["buy", "upgrade"].includes(e.op) ||
+      e.invest[0] < 1 ||
+      e.invest[0] > 4 ||
+      ![0, 1].includes(e.invest[1]) ||
+      e.invest[2] <= 0)
+  )
+    return false;
   const seat = (i) => i >= 0 && i < n;
   if (
     e.lots?.some(
@@ -52,9 +66,19 @@ function valid(e, n) {
     return false;
   if (
     e.who === -1 &&
-    (e.by !== "system" || e.key || e.income || e.roll || e.card || e.rent || e.charge || e.offer)
+    (e.by !== "system" ||
+      e.key ||
+      e.fixed ||
+      e.invest ||
+      e.income ||
+      e.roll ||
+      e.card ||
+      e.rent ||
+      e.charge ||
+      e.offer)
   )
     return false;
+  if (e.rent && (e.rent[1] < 1 || e.rent[1] > 4 || ![0, 1].includes(e.rent[2]))) return false;
   if (e.charge && e.charge[0] !== -1 && !seat(e.charge[0])) return false;
   if ((e.rent || e.offer) && e.id == null) return false;
   if ((e.rent && !seat(e.rent[0])) || (e.offer && !seat(e.offer[0]))) return false;
@@ -67,7 +91,7 @@ export function validBatch(data) {
   return (
     typeof id === "string" &&
     /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(id) &&
-    edition === 3 &&
+    (edition === 3 || edition === 4) &&
     Array.isArray(humans) &&
     [2, 3, 4].includes(humans.length) &&
     humans[0] === 1 &&
@@ -75,6 +99,13 @@ export function validBatch(data) {
     Array.isArray(events) &&
     events.length > 0 &&
     events.length <= 32 &&
-    events.every((e, i) => valid(e, humans.length) && (!i || e.rev > events[i - 1].rev))
+    events.every(
+      (e, i) =>
+        valid(e, humans.length) &&
+        (edition === 3
+          ? !e.invest && !e.fixed
+          : e.op !== "acquire" && !e.offer && !["fund", "takeGrey", "takeWhite"].includes(e.key)) &&
+        (!i || e.rev > events[i - 1].rev),
+    )
   );
 }

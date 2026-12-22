@@ -1,12 +1,13 @@
 import "../../js/room-client.js?v=4";
 import "../gomoku/online-config.js";
 import { marker, die } from "./art.mjs?v=2";
-import { profiles, version } from "./rules.mjs?v=13";
+import { profiles, version } from "./rules.mjs?v=14";
 
 const endpoint = globalThis.arcadeRoomEndpoint,
   client = globalThis.arcadeRooms;
 const game = "tycoon";
-const index = `arcade:tycoon:rooms:v${version}`;
+// Seat tokens remain valid when v5 rooms upgrade.
+const index = "arcade:tycoon:rooms:v5";
 const $ = (id) => document.getElementById(id);
 const seatNames = ["红方", "蓝方", "黄方", "紫方"];
 const button = (op, text, cls = "soft", extra = "") =>

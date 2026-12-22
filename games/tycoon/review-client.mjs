@@ -1,4 +1,4 @@
-import { batch, initial, edition } from "./review.mjs?v=3";
+import { batch, initial, edition } from "./review.mjs?v=4";
 import "../gomoku/online-config.js";
 
 // Separate from the game's save: a failed or delayed upload never blocks a turn.
@@ -17,7 +17,7 @@ try {
     const q = JSON.parse(localStorage.getItem(key));
     if (
       enabled &&
-      q?.edition === edition &&
+      [3, edition].includes(q?.edition) &&
       uuid.test(q.id) &&
       q.at > Date.now() - week &&
       Array.isArray(q.events)

@@ -11,8 +11,7 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
     grey = 0,
     buys = 0,
     highWins = 0,
-    highSamples = 0,
-    takeovers = 0;
+    highSamples = 0;
   const shots = {},
     exits = {},
     traffic = { rail: { bought: 0, recovered: 0, revenue: 0 }, air: { bought: 0, recovered: 0, revenue: 0 } };
@@ -45,7 +44,6 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
         buys++;
         if (k === "grey") grey++;
       }
-      if (k === "takeGrey" || k === "takeWhite") takeovers++;
       const rent = !q && job?.rent,
         actor = s.players[job?.who];
       const before = q?.op === "debt" ? Object.keys(s.lots).length : 0,
@@ -58,7 +56,7 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
         rents++;
         if (s.prompt?.op === "debt") debt++;
       }
-      if (before && q.id != null && !q.funding && before - Object.keys(s.lots).length >= 2) lostSeveral++;
+      if (before && q.id != null && before - Object.keys(s.lots).length >= 2) lostSeveral++;
       if (actor && !wasOut && actor.out) {
         const reason = job.rent || (job.op === "debt" && job.id != null) ? "rent" : "card";
         exits[reason] = (exits[reason] || 0) + 1;
@@ -101,7 +99,6 @@ for (const count of process.argv[4] ? [Number(process.argv[4])] : [2, 3, 4]) {
       grey,
       highSamples,
       highWins,
-      takeovers,
       exits,
       shots,
       traffic,

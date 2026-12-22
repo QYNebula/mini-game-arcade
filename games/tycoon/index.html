@@ -57,7 +57,7 @@
         display: none;
       }
     </style>
-    <link rel="preload" href="style.css?v=8" as="style" />
+    <link rel="preload" href="style.css?v=9" as="style" />
   </head>
   <body>
     <section id="launch">
@@ -151,7 +151,7 @@
         const stylesheet = new Promise((resolve, reject) => {
           const link = document.createElement("link");
           link.rel = "stylesheet";
-          link.href = "style.css?v=8";
+          link.href = "style.css?v=9";
           link.onload = resolve;
           link.onerror = reject;
           document.head.append(link);
@@ -170,7 +170,7 @@
         let n = 0;
         const tasks = [
           loadScript,
-          import("./app.mjs?v=13"),
+          import("./app.mjs?v=14"),
           stylesheet,
           atlas.decode(),
           document.getElementById("region").decode(),

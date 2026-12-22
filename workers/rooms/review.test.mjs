@@ -57,7 +57,7 @@ test("只接收限定字段，拒收玩家信息、牌堆、伪造房间与超�
     assert.ok(!validBatch(bad));
   assert.ok(!JSON.stringify(b).match(/seed|decks|name|token|recovery/));
 });
-test("免租、实际到账、收购与跨起点收入分别入账，不重复统计", () => {
+test("免租、实际到账、升级与跨起点收入分别入账，不重复统计", () => {
   const s = create(2, 1),
     p = s.players[0],
     events = [];
@@ -72,25 +72,32 @@ test("免租、实际到账、收购与跨起点收入分别入账，不重复�
     assert.ok(observedStep(s, key, 0, events));
   }
   go();
-  go();
-  go("takeWhite");
   s.players[1].pos = 3;
   s.queue = [{ op: "land", who: 1, id: 3 }];
   go();
+  go("up");
+  s.queue = [{ op: "land", who: 0, id: 3 }];
   go();
   go();
-  go("skip");
   s.queue = [{ op: "income", who: 0, id: 0, bonus: true }];
   go();
   go("power");
   const r = summarize(events, [1, 0]);
   assert.equal(r.players[1].grey.waived, 1);
-  assert.equal(r.players[1].lost, 1);
-  assert.equal(r.players[0].white.received, 200);
+  assert.equal(r.players[1].grey.received, 464);
+  assert.deepEqual(r.players[1].construction.grey[1], {
+    level: 2,
+    investments: 1,
+    spent: 250,
+    visits: 1,
+    due: 464,
+    received: 464,
+  });
+  assert.equal(r.players[0].fixedIncome, 800);
   assert.equal(r.players[0].homeRewards, 1);
   assert.equal(r.players[0].possiblePower, 40);
   assert.equal(r.players[0].chosenPower, 40);
-  assert.equal(r.transfers[0].price, 550);
+  assert.deepEqual(r.transfers, []);
   assert.deepEqual(summarize(events.slice(2), [1, 0]).gaps, [[0, 1]]);
 });
 test("超时自动支付使用实际动作，余额不足只统计实际到账", () => {
@@ -137,8 +144,28 @@ test("新版可上传全部 53 处资产，旧地图缓存的日志不能再补�
     if (t.kind === "lot" || station(t.id)) s.lots[t.id] = { owner: 0, level: 1 };
   }
   const b = batch(s, id, [initial(s)]);
-  assert.equal(b.edition, 3);
+  assert.equal(b.edition, 4);
   assert.equal(b.events[0].lots.length, 53);
   assert.ok(validBatch(b));
-  assert.ok(!validBatch({ ...b, edition: 4 }));
+  assert.ok(!validBatch({ ...b, edition: 5 }));
+});
+
+test("复盘单列多人残局收入与购置支出，兼容旧批次但拒绝新收购", () => {
+  const s = create(3, 9);
+  s.players[2].out = true;
+  s.prompt = { op: "buy", who: 0, id: 7 };
+  s.queue = [{ op: "income", who: 0, id: 0, bonus: true }];
+  const events = [initial(s)];
+  for (const key of ["white", null, "cash"]) assert.ok(observedStep(s, key, 0, events));
+  const data = batch(s, crypto.randomUUID(), events);
+  assert.ok(validBatch(data));
+  const actor = summarize(events, data.humans).players[0];
+  assert.equal(actor.fixedIncome, 400);
+  assert.equal(actor.cashChosen, 500);
+  assert.equal(actor.construction.white[0].spent, 1000);
+  assert.equal(actor.construction.grey[0].spent, 0);
+  const legacy = { ...data, events: [{ ...events[1], op: "acquire", key: "takeGrey" }] };
+  delete legacy.events[0].invest;
+  assert.ok(!validBatch(legacy));
+  assert.ok(validBatch({ ...legacy, edition: 3 }));
 });

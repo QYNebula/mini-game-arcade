@@ -1,6 +1,6 @@
 // Observational only. No random draws, full state, names, credentials or free-form logs.
-import { step, incomeChoice, toll, acquisition, station, stationRate } from "./rules.mjs?v=13";
-export const edition = 3;
+import { step, incomeChoice, toll, assetCost, homeReward, station, stationRate } from "./rules.mjs?v=14";
+export const edition = 4;
 const holdings = (s) => Object.entries(s.lots).map(([id, a]) => [+id, a.owner, a.level, Number(!!a.grey)]);
 function snapshot(s, op, who, by) {
   return {
@@ -32,9 +32,12 @@ function context(s, q, key, now, delegated) {
     const { cash, points } = incomeChoice(q);
     e.income = [cash, points, Number(!!q.bonus)];
   }
-  if (q?.op === "acquire") {
-    const offer = acquisition(s, id, p);
-    if (offer) e.offer = [s.lots[id].owner, offer.base, offer.total, p.cash];
+  if (q?.op === "income" && q.bonus && !s.prompt) e.fixed = homeReward(s);
+  if (q?.op === "buy" && (key === "grey" || key === "white"))
+    e.invest = [1, Number(key === "grey"), assetCost(id)];
+  if (q?.op === "upgrade" && key === "up") {
+    const lot = s.lots[id];
+    e.invest = [lot.level + 1, Number(lot.grey), assetCost(id, lot.level + 1)];
   }
   if (q?.op === "land" && p.pos === id && s.lots[id] && s.lots[id].owner !== p.id) {
     const a = s.lots[id],
@@ -47,14 +50,14 @@ function context(s, q, key, now, delegated) {
       a.level,
       +!!a.grey,
       bill.base,
-      Math.round(bill.pct * 10),
+      Math.round(bill.pct * 100),
       bill.sum,
       waived ? 0 : bill.due,
       waived ? 2 : bill.frozen ? 3 : p.shield ? 1 : 0,
     ];
   }
   if (q?.op === "charge" || q?.op === "debt") {
-    e.charge = [q.to ?? -1, q.sum, p.cash, +!!q.funding];
+    e.charge = [q.to ?? -1, q.sum, p.cash, 0];
     if (q.to != null) e.balance = s.players[q.to].cash;
   }
   return e;

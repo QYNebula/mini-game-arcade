@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { decide } from "../../games/tycoon/bot.mjs";
-import { update, view, newSeat, deadline, reconcile, wake } from "./tycoon-room.js";
+import { update, upgradeRoom, view, newSeat, deadline, reconcile, wake } from "./tycoon-room.js";
 
 function setup(n = 2) {
   const people = Array.from({ length: n }, (_, id) => ({ id: String(id), token: crypto.randomUUID() }));
@@ -30,28 +30,27 @@ test("seating, permissions and hidden data", () => {
   for (const key of ["seed", "queue", "decks"]) assert.ok(!(key in r.match.state));
   assert.ok(!JSON.stringify(r).includes(room.people[0].token));
 });
-test("联机收购重算价格，两端同步分账，拒绝余额不足和重复提交", () => {
-  const { room, online, send } = setup();
-  send(0, { type: "start" });
-  const s = room.match.state;
-  s.lots[3] = { owner: 1, grey: false, level: 1 };
-  s.players[1].power = 100;
-  s.players[0].cash = 599;
-  s.prompt = { op: "acquire", who: 0, id: 3 };
-  const action = { type: "play", revision: s.revision, key: "takeGrey", cost: 1 };
-  assert.ok(send(0, action));
-  assert.equal(s.players[0].cash, 599);
-  assert.equal(s.lots[3].owner, 1);
-  s.players[0].cash = 600;
-  assert.equal(send(0, action), null);
-  assert.ok(send(0, action));
-  for (const id of ["0", "1"]) {
-    const state = view(room, id, online).match.state;
-    assert.deepEqual(
-      state.players.map((p) => p.cash),
-      [0, 4000],
-    );
-    assert.deepEqual(state.lots[3], { owner: 0, grey: true, level: 1 });
+test("旧房间迁移保留产权和座位，已付租的收购或筹款直接结束，过期指令无效", () => {
+  for (const prompt of [{ op: "acquire" }, { op: "debt", funding: true }]) {
+    const { room, send } = setup();
+    send(0, { type: "start" });
+    const s = room.match.state;
+    room.economy = s.version = 5;
+    const match = room.match.id;
+    s.order = [0, 1];
+    s.players[0].pos = 15;
+    s.lots[15] = { owner: 1, grey: true, level: 3 };
+    s.prompt = { ...prompt, who: 0, id: 15 };
+    upgradeRoom(room);
+    upgradeRoom(room);
+    assert.equal(s.version, 6);
+    assert.equal(s.players[0].pos, 14);
+    assert.deepEqual(s.lots[14], { owner: 1, grey: true, level: 3 });
+    assert.equal(s.players[0].cash, 3500);
+    assert.deepEqual(s.prompt, { op: "roll", who: 1 });
+    assert.notEqual(match, room.match.id);
+    assert.ok(send(1, { type: "play", key: "roll", revision: s.revision, match }));
+    assert.ok(send(1, { type: "play", key: "takeGrey", revision: s.revision }));
   }
 });
 test("server controls full match, rejects illegal, stale and out of turn actions; restart clears state", () => {
@@ -185,7 +184,7 @@ test("bot waits until dice, movement and card result finish", () => {
   assert.match(effects[1].result, /15/);
   assert.equal(deadline(room, online, 1000), 1000 + 300 + 2500 + 1500 + 450);
 });
-test("server keeps manual sales open past solvency and settles once on timeout before acquisition", () => {
+test("server keeps manual sales open past solvency and settles once on timeout without acquisition", () => {
   const { room, send, online } = setup();
   send(0, { type: "start" });
   const s = room.match.state;
@@ -198,7 +197,7 @@ test("server keeps manual sales open past solvency and settles once on timeout b
     7: { owner: 0, level: 1, grey: false },
   };
   s.prompt = { op: "debt", who: 0, id: 1, sum: 80, to: 1, until: 61000 };
-  s.queue = [{ op: "acquire", who: 0, id: 1 }];
+  s.order = [0, 1];
   const play = (key) => send(0, { type: "play", revision: s.revision, key });
   assert.equal(play("sell:3"), null);
   assert.ok(play("sell:6"));
@@ -206,11 +205,10 @@ test("server keeps manual sales open past solvency and settles once on timeout b
   assert.equal(s.players[1].cash, 3500);
   assert.equal(deadline(room, online, 3000), 61000);
   wake(room, online, 61000, []);
-  assert.equal(s.prompt.op, "acquire");
+  assert.equal(s.prompt.op, "roll");
+  assert.ok(play("takeGrey"));
   assert.equal(s.players[1].cash, 3580);
-  assert.equal(play("takeGrey"), null);
-  assert.equal(s.players[1].cash, 3780);
-  assert.equal(s.players[0].cash, 470);
+  assert.equal(s.players[0].cash, 670);
   assert.ok(s.lots[6]);
 });
 test("room broadcasts one city and affected streets to both seats without exposing draw piles", () => {
@@ -222,7 +220,7 @@ test("room broadcasts one city and affected streets to both seats without exposi
   s.players[0].pos = 26;
   s.lots = {
     13: { owner: 0, level: 3, grey: true },
-    15: { owner: 0, level: 2, grey: false },
+    14: { owner: 0, level: 2, grey: false },
     17: { owner: 1, level: 2, grey: true },
   };
   s.queue = [{ op: "land", who: 0, id: 26 }];
@@ -242,7 +240,7 @@ test("room broadcasts one city and affected streets to both seats without exposi
     const m = view(room, seat, online, effects).match;
     assert.equal(m.effects[0].code, "M26");
     assert.deepEqual(m.effects[0].cityIds, [1]);
-    assert.deepEqual(m.effects[0].sites, [13, 15]);
+    assert.deepEqual(m.effects[0].sites, [13, 14]);
     assert.equal(m.state.lots[17].level, 2);
     assert.ok(!("decks" in m.state));
   }
@@ -294,4 +292,28 @@ test("联机按原牌堆顺序结算新版卡牌，两端收到一致的扣权�
     assert.equal(v.players[1].cash, 1000);
     assert.ok(!("decks" in v));
   }
+});
+
+test("旧局保留未清偿的租金与变卖时限，付款后跳过收购", () => {
+  const { room, send } = setup();
+  send(0, { type: "start" });
+  const s = room.match.state;
+  s.order = [0, 1];
+  s.version = room.economy = 5;
+  s.players[0].pos = 15;
+  s.players[0].cash = 10;
+  s.lots[15] = { owner: 1, grey: false, level: 2 };
+  s.lots[51] = { owner: 0, grey: true, level: 3 };
+  s.prompt = { op: "debt", who: 0, id: 15, sum: 120, to: 1, until: 61000 };
+  s.queue = [{ op: "acquire", who: 0, id: 15 }];
+  upgradeRoom(room);
+  assert.equal(s.prompt.id, 14);
+  assert.equal(s.prompt.until, 61000);
+  assert.deepEqual(s.queue, []);
+  const play = (key) => send(0, { type: "play", key, revision: s.revision });
+  assert.equal(play("sell:50"), null);
+  assert.equal(play("confirm"), null);
+  assert.equal(s.players[1].cash, 3620);
+  assert.equal(s.lots[14].owner, 1);
+  assert.deepEqual(s.prompt, { op: "roll", who: 1 });
 });

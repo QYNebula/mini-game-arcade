@@ -1985,3 +1985,16 @@ dialog .line {
 .flat .lot-label.price {
   padding: 1px 2px;
 }
+
+/* A small corner marker stays visible in all three projections. */
+.tile.landmark::before {
+  content: "★";
+  position: absolute;
+  top: 1%;
+  left: 2%;
+  z-index: 3;
+  font-size: 0.94cqw;
+  color: #ffda65;
+  text-shadow: 0 0 2px #472400, 0 1px 2px #472400;
+  pointer-events: none;
+}

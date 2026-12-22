@@ -154,7 +154,10 @@ export class GameRoom extends DurableObject {
 
   load() {
     const room = this.ctx.storage.kv.get("room");
-    // Retire legacy tycoon rooms on first access, including reconnects and alarms.
+    if (room?.game === "tycoon" && room.economy === 5) {
+      tycoon.upgradeRoom(room);
+      this.ctx.storage.kv.put("room", room);
+    }
     if (room?.game === "tycoon" && room.economy !== tycoonVersion) {
       this.closeRoom();
       return null;

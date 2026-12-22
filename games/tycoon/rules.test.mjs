@@ -5,7 +5,7 @@ import {
   step,
   map,
   choices,
-  quote,
+  homeReward,
   rent,
   toll,
   stationDue,
@@ -163,15 +163,26 @@ test("白灰同价、升级按地价累进，不能换性质", () => {
     );
     assert.equal(proceeds(s, 1, true), 120);
     assert.equal(proceeds(s, 1), 350);
-    assert.equal(rent(1, s.lots[1]), 280);
+    assert.equal(rent(1, s.lots[1]), 700);
     assert.equal(s.lots[1].grey, key === "grey");
   }
 });
-test("白产按绝对权力，灰产按差值，预览和扣款一致", () => {
-  assert.equal(multiplier(false, 15, 200), 103);
-  assert.equal(multiplier(false, 250, 10), 120);
-  assert.equal(multiplier(true, 5, 500), 50);
-  assert.equal(multiplier(true, 500, 0), 225);
+test("地价、各级投入和基础租金分开计算", () => {
+  assert.deepEqual(
+    [1, 2, 3, 4].map((level) => value(3, { level })),
+    [500, 750, 1150, 1750],
+  );
+  assert.deepEqual(
+    [1, 2, 3, 4].map((level) => rent(3, { level })),
+    [200, 450, 950, 1750],
+  );
+  assert.deepEqual(
+    map.filter((t) => t.landmark).map((t) => t.id),
+    [7, 21, 43, 57],
+  );
+  assert.ok(map.every((t) => t.price <= 1000 && t.landmark === (t.price === 1000)));
+});
+test("白灰收益预览与扣款一致，交租后不能强制收购", () => {
   for (const grey of [false, true])
     for (const power of [10, 41, 300]) {
       const s = fixture(),
@@ -180,70 +191,48 @@ test("白产按绝对权力，灰产按差值，预览和扣款一致", () => {
       guest.power = power;
       s.lots[1] = { owner: 1, grey, level: 2 };
       const due = toll(s, 1, guest).due;
-      assert.equal(due, Math.round((120 * multiplier(grey, 41, power)) / 100));
+      assert.equal(due, Math.round((180 * multiplier(grey, 41, power)) / 100));
       land(s, 1);
       next(s);
       assert.equal(guest.cash, 3500 - due);
       assert.equal(owner.cash, 3500 + due);
-      assert.equal(quote(s, 1, guest), power > 41 ? 300 : power === 41 ? 330 : 360);
-      assert.equal(s.queue.length, 1);
+      assert.equal(s.queue.length, 0);
+      for (const key of ["takeGrey", "takeWhite", "fund"]) assert.equal(step(s, key), false);
+      assert.deepEqual(s.lots[1], { owner: 1, grey, level: 2 });
     }
 });
-test("三档收购先付租，原业主只收含升级费的现值，差额从流通现金扣除", () => {
-  for (const [power, cost] of [
-    [42, 300],
-    [41, 330],
-    [40, 360],
+test("权力收益随平方根增长，灰产同权溢价与非对称增减分别封顶", () => {
+  for (const [gap, pct] of [
+    [-600, 50],
+    [-200, 97],
+    [-40, 121],
+    [-20, 124],
+    [0, 127],
+    [40, 137],
+    [200, 177],
+    [400, 225],
   ]) {
-    const s = fixture(2),
-      [buyer, owner] = s.players;
-    owner.power = 41;
-    buyer.power = power;
-    s.lots[1] = { owner: 1, grey: true, level: 2 };
-    assert.equal(quote(s, 1, owner), null);
-    const due = toll(s, 1, buyer).due;
-    buyer.cash = due + cost;
-    land(s, 1);
+    assert.equal(multiplier(true, 400, 400 - gap), pct);
+    assert.equal(multiplier(false, 400, 400 - gap), 124);
+  }
+  assert.equal(multiplier(false, 100, 0), 112);
+  assert.equal(multiplier(true, 0, 0), 103);
+  assert.equal(multiplier(false, 40000, 0), 225);
+  assert.equal(multiplier(true, 40000, 41000), 193);
+});
+test("多人残局固定补贴减半，原生两人不变，额外奖励不变", () => {
+  for (const count of [2, 3, 4]) {
+    const s = fixture(count);
+    assert.equal(homeReward(s), 800);
+    for (const p of s.players.slice(2)) p.out = true;
+    s.queue = [{ op: "income", who: 0, id: 0, bonus: true }];
     next(s);
-    next(s);
-    assert.equal(buyer.cash, cost);
-    assert.equal(owner.cash, 3500 + due);
-    next(s, "takeWhite");
-    assert.equal(buyer.cash, 0);
-    assert.equal(owner.cash, 3500 + due + 300);
-    assert.deepEqual(s.lots[1], { owner: 0, grey: false, level: 1 });
+    assert.equal(s.players[0].cash, count === 2 ? 4300 : 3900);
+    next(s, "power");
+    assert.equal(s.players[0].power, 40);
   }
 });
-test("低权玩家免租后仍按加价筹款，足额才可成交", () => {
-  const s = fixture(2),
-    [buyer, owner] = s.players;
-  owner.power = 80;
-  buyer.shield = true;
-  buyer.cash = 500;
-  s.lots[1] = { owner: 0, level: 1, grey: true };
-  s.lots[3] = { owner: 1, level: 1, grey: false };
-  land(s, 3);
-  next(s);
-  assert.equal(step(s, "takeWhite", 0), false);
-  next(s, "fund");
-  next(s, "sell:1");
-  next(s, "confirm");
-  next(s, "takeGrey");
-  assert.equal(buyer.cash, 0);
-  assert.equal(owner.cash, 4000);
-  assert.equal(quote(s, 3, owner), 500);
-});
-test("电脑手头紧时不加价，宽裕时可向高权业主收购", () => {
-  const s = fixture(2);
-  s.lots[3] = { owner: 1, level: 1, grey: false };
-  s.players[1].power = 50;
-  s.prompt = { op: "acquire", id: 3, who: 0 };
-  s.players[0].cash = 1000;
-  assert.equal(decide(s), "skip");
-  s.players[0].cash = 5000;
-  assert.equal(decide(s), "takeWhite");
-});
-test("停业保留免租，免租后仍可收购", () => {
+test("停业保留免租，免租后直接结束", () => {
   const s = fixture(),
     p = s.players[0];
   p.shield = true;
@@ -252,17 +241,15 @@ test("停业保留免租，免租后仍可收购", () => {
   s.freeze = 3;
   land(s, 1);
   assert.ok(p.shield);
-  next(s);
-  next(s, "skip");
+  assert.deepEqual(s.queue, []);
   s.tick = 3;
   land(s, 1);
   assert.equal(p.shield, false);
-  next(s);
-  next(s, "takeWhite");
-  assert.deepEqual(s.lots[1], { owner: 0, grey: false, level: 1 });
-  assert.equal(p.cash, 3200);
+  assert.deepEqual(s.queue, []);
+  assert.equal(s.lots[1].owner, 1);
+  assert.equal(p.cash, 3500);
 });
-test("付租前可连续变卖，付清后可筹款再收购，站点仅能在缺钱偿债时出售", () => {
+test("付租前可连续变卖，站点仅能在缺钱偿债时出售", () => {
   const s = fixture(),
     [p, owner] = s.players;
   p.cash = 0;
@@ -276,7 +263,7 @@ test("付租前可连续变卖，付清后可筹款再收购，站点仅能在�
   };
   land(s, 1);
   next(s);
-  assert.equal(s.prompt.sum, 120);
+  assert.equal(s.prompt.sum, 180);
   assert.equal(step(s, "confirm", 0), false);
   assert.equal(step(s, "sell:1", 0), false);
   assert.equal(saleLots(s).length, 4);
@@ -286,46 +273,16 @@ test("付租前可连续变卖，付清后可筹款再收购，站点仅能在�
   assert.equal(p.cash, 300);
   assert.equal(owner.cash, 3500);
   next(s, "confirm");
-  assert.equal(p.cash, 180);
-  next(s);
-  assert.equal(s.prompt.op, "acquire");
-  assert.equal(step(s, "takeGrey", 0), false);
-  next(s, "fund");
-  assert.equal(step(s, "sell:6", 0), false);
-  next(s, "sell:7");
-  next(s, "confirm");
-  next(s, "takeGrey");
-  assert.deepEqual(s.lots[1], { owner: 0, level: 1, grey: true });
-  assert.equal(owner.cash, 3920);
-  assert.equal(p.cash, 380);
+  assert.equal(p.cash, 120);
+  assert.equal(owner.cash, 3680);
+  assert.equal(s.queue.length, 0);
 });
-test("凑够后超时只扣款，主动筹款超时不再卖房", () => {
+test("凑够后超时只扣款", () => {
   const s = pending(80);
   next(s, "sell:1");
   next(s, null, 60000);
   assert.equal(s.players[0].cash, 20);
   assert.ok(s.lots[13]);
-  s.prompt = { op: "debt", who: 0, id: 3, funding: true, sum: 0, until: 61000 };
-  next(s, "sell:13", 61000);
-  assert.ok(s.lots[13]);
-  assert.equal(s.prompt.op, "acquire");
-});
-test("灰产相对权力的上下限各自独立，白产在100点封顶", () => {
-  for (const [diff, high, low] of [
-    [20, 112, 88],
-    [60, 136, 64],
-    [83, 149.8, 50.2],
-    [84, 150.4, 50],
-    [100, 160, 50],
-    [208, 224.8, 50],
-    [209, 225, 50],
-    [210, 225, 50],
-  ]) {
-    assert.equal(multiplier(true, 40 + diff, 40), high);
-    assert.equal(multiplier(true, 40, 40 + diff), low);
-  }
-  assert.equal(multiplier(false, 99, 0), 119.8);
-  assert.equal(multiplier(false, 100, 300), 120);
 });
 for (const [id, dest, key, cost, fee, code] of [
   [6, 18, "train", 600, 150, "J34"],
@@ -341,7 +298,10 @@ for (const [id, dest, key, cost, fee, code] of [
     assert.equal(p.cash, 3500);
     land(s, id);
     next(s, "station");
-    assert.equal(quote(s, id, s.players[1]), null);
+    assert.deepEqual(
+      choices(s).map((c) => c.key),
+      [key, "skip"],
+    );
     next(s, key);
     next(s);
     assert.equal(p.cash, 3500 - cost);
@@ -527,7 +487,7 @@ test("各出生点首掷直接落在普通地产的概率均不低于三分之�
     }
   }
 });
-test("新增的五块地均位于连续地产中，支持购买、升级、收租和收购", () => {
+test("新增的五块地均位于连续地产中，支持购买、升级和收租，业权保持不变", () => {
   for (const id of [8, 20, 32, 44, 56]) {
     for (const i of [id - 1, id, id + 1]) assert.equal(map[i].kind, "lot");
     const s = fixture(2);
@@ -541,10 +501,8 @@ test("新增的五块地均位于连续地产中，支持购买、升级、收�
     s.queue = [{ op: "land", who: 1, id }];
     next(s);
     next(s);
-    assert.equal(s.players[0].cash, 3230);
-    next(s);
-    next(s, "takeGrey");
-    assert.deepEqual(s.lots[id], { owner: 1, level: 1, grey: true });
+    assert.equal(s.players[0].cash, 3320);
+    assert.deepEqual(s.lots[id], { owner: 0, level: 2, grey: false });
   }
 });
 test("二号过自己的起点先领奖后落地，路过一号起点不发奖", () => {
@@ -571,19 +529,19 @@ test("二号过自己的起点先领奖后落地，路过一号起点不发奖",
     assert.ok(!s.prompt.bonus);
   }
 });
-test("电脑收购筹款后按计划完成交易，不会套用买入前的现金储备放弃", () => {
-  const s = fixture(2);
-  s.players[0].cash = 400;
-  s.players[0].power = 50;
-  s.lots[1] = { owner: 0, level: 4, grey: false };
-  s.lots[3] = { owner: 1, level: 1, grey: true };
-  s.prompt = { op: "acquire", id: 3, who: 0 };
-  for (const k of ["fund", "sell:1", "confirm", "takeGrey"]) {
-    assert.equal(decide(s), k);
-    next(s, k);
-  }
-  assert.equal(s.players[0].cash, 250);
-  assert.equal(s.lots[3].owner, 0);
+test("电脑评估全场权差，升级时预留高租路段的现金", () => {
+  const s = fixture(3);
+  land(s, 3);
+  s.players[0].power = 200;
+  assert.equal(decide(s), "grey");
+  s.players[1].power = 700;
+  assert.equal(decide(s), "white");
+  next(s, "white");
+  land(s, 3);
+  s.players[0].cash = 700;
+  assert.equal(decide(s), "up");
+  s.lots[10] = { owner: 1, grey: true, level: 4 };
+  assert.equal(decide(s), "skip");
 });
 
 function drawCard(s, code, id = code[0] === "J" ? 2 : 26) {
@@ -859,7 +817,7 @@ test("六市各有一格普通收入，二选一数值与实际发放一致", ()
   );
   for (const [i, t] of incomes.entries()) {
     const distance = (incomes[(i + 1) % 6].id - t.id + 72) % 72;
-    assert.ok(distance >= 10 && distance <= 14);
+    assert.ok(distance === 12);
     for (const key of ["cash", "power"]) {
       const s = fixture();
       land(s, t.id);
@@ -880,7 +838,7 @@ test("六市各有一格普通收入，二选一数值与实际发放一致", ()
     assert.equal(s.lots[id].owner, 0);
   }
 });
-test("起点与地产重合时先领奖再交租，起点与收入重合时不重复发奖", () => {
+test("起点先领奖再交租或购买，所有起点都与普通收入分开", () => {
   const s = fixture(4);
   s.players[0].pos = 70;
   s.players[0].cash = 0;
@@ -893,7 +851,7 @@ test("起点与地产重合时先领奖再交租，起点与收入重合时不�
   next(s);
   next(s);
   next(s);
-  assert.equal(s.prompt.op, "acquire");
+  assert.equal(s.prompt.op, "roll");
   assert.equal(s.players[0].cash, 1180);
   assert.equal(s.players[1].cash, 3620);
   const t = fixture(4);
@@ -905,8 +863,8 @@ test("起点与地产重合时先领奖再交租，起点与收入重合时不�
   next(t, "power");
   next(t);
   assert.deepEqual([t.players[1].cash, t.players[1].power], [4300, 40]);
-  assert.equal(t.prompt.op, "roll");
-  assert.equal(t.prompt.who, 2);
+  assert.equal(t.prompt.op, "buy");
+  assert.equal(t.prompt.who, 1);
 });
 test("电脑按现金、资产、权差和座位风格比较收入选项，区分起点奖励", () => {
   const s = fixture(4);
@@ -927,4 +885,22 @@ test("电脑按现金、资产、权差和座位风格比较收入选项，区�
   s.prompt.who = 0;
   for (const id of [1, 3, 5]) s.lots[id] = { owner: 0, level: 1, grey: true };
   assert.equal(decide(s), "power");
+});
+
+test("小数倍率仅在最后舍入，半万向上取整", () => {
+  const s = fixture(2),
+    [p, owner] = s.players;
+  p.power = 256;
+  s.lots[3] = { owner: 1, level: 4, grey: true };
+  assert.equal(toll(s, 3, p).due, 1131);
+  land(s, 3);
+  next(s);
+  assert.deepEqual([p.cash, owner.cash], [2369, 4631]);
+});
+test("六市收入格等距，四角起点不会覆盖收入机会，每角七步一处地标", () => {
+  const s = fixture(4);
+  for (const p of s.players) {
+    assert.equal(map[p.home].kind, "lot");
+    assert.ok(map[p.home + 7].landmark);
+  }
 });
