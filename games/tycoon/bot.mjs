@@ -12,16 +12,17 @@ import {
   rent,
   toll,
   multiplier,
-} from "./rules.mjs?v=14";
+} from "./rules.mjs?v=15";
 
-// Only visible board data. Average the next roll using the two-dice distribution.
+// Ways to roll each sum from 3 to 18 with three six-sided dice.
+const ways = [1, 3, 6, 10, 15, 21, 25, 27, 27, 25, 21, 15, 10, 6, 3, 1];
 function ahead(s, p, position, shield = p.shield) {
   let risk = 0,
     expansion = 0;
-  for (let d = 2; d <= 12; d++) {
+  for (let d = 3; d <= 18; d++) {
     const id = (position + d) % map.length,
       a = s.lots[id];
-    const probability = (6 - Math.abs(7 - d)) / 36;
+    const probability = ways[d - 3] / 216;
     if (!a) expansion += map[id].price * probability;
     else if (a.owner === p.id) {
       if (!station(id) && a.level < 4) expansion += assetCost(id, a.level + 1) * probability;

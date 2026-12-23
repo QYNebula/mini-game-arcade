@@ -102,7 +102,7 @@ export const holdings = (s, p) => map.filter((t) => s.lots[t.id]?.owner === p.id
 // Ordinary industries exclude stations, even when a station has an owner.
 export const owned = (s, p) => holdings(s, p).filter((t) => t.kind === "lot");
 const alive = (s) => s.players.filter((p) => !p.out);
-export const homeReward = (s) => (s.players.length > 2 && alive(s).length === 2 ? 400 : 800);
+export const homeReward = (s) => (s.players.length > 2 && alive(s).length === 2 ? 300 : 600);
 function rand(s, n) {
   s.seed = (Math.imul(1664525, s.seed) + 1013904223) >>> 0;
   return Math.floor((s.seed / 4294967296) * n);
@@ -549,7 +549,7 @@ function execute(s, q, now) {
   }
 }
 // The guaranteed income is credited before presenting the home choice.
-const homeChoice = { cash: 500, points: 40 };
+const homeChoice = { cash: 400, points: 30 };
 export function incomeChoice(q) {
   return q.bonus ? homeChoice : map[q.id];
 }
@@ -649,10 +649,10 @@ function transition(s, key, now) {
 
   switch (q.op) {
     case "roll": {
-      s.dice = [1 + rand(s, 6), 1 + rand(s, 6)];
+      s.dice = [1 + rand(s, 6), 1 + rand(s, 6), 1 + rand(s, 6)];
       s.fx = { kind: "roll", who: p.id };
       log(s, p.name + "掷出 " + s.dice.join(" + "));
-      push(s, job("walk", p, { steps: s.dice[0] + s.dice[1] }));
+      push(s, job("walk", p, { steps: s.dice.reduce((sum, face) => sum + face, 0) }));
       break;
     }
     case "income": {

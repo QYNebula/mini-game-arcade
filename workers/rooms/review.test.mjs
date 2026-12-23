@@ -7,6 +7,20 @@ import { summarize } from "./review-cli.mjs";
 import { validBatch } from "./review-format.js";
 import { newSeat, update, view, wake } from "./tycoon-room.js";
 
+test("普通移动和复盘都使用三枚骰子的点数之和", () => {
+  const s = create(2, 42);
+  const events = [initial(s)];
+  const actor = s.prompt.who;
+  assert.ok(observedStep(s, "roll", 0, events));
+  assert.equal(s.dice.length, 3);
+  assert.ok(s.dice.every((d) => Number.isInteger(d) && d >= 1 && d <= 6));
+  const total = s.dice[0] + s.dice[1] + s.dice[2];
+  assert.equal(s.queue[0].steps, total);
+  const data = batch(s, crypto.randomUUID(), events);
+  assert.ok(validBatch(data));
+  assert.equal(summarize(events, data.humans).players[actor].pips, total);
+});
+
 test("2 至 4 人同种子逐步对照，日志不改变骰子、卡牌、结算或回合", () => {
   for (const n of [2, 3, 4]) {
     const s = create(n, 201 + n),
@@ -93,10 +107,10 @@ test("免租、实际到账、升级与跨起点收入分别入账，不重复�
     due: 464,
     received: 464,
   });
-  assert.equal(r.players[0].fixedIncome, 800);
+  assert.equal(r.players[0].fixedIncome, 600);
   assert.equal(r.players[0].homeRewards, 1);
-  assert.equal(r.players[0].possiblePower, 40);
-  assert.equal(r.players[0].chosenPower, 40);
+  assert.equal(r.players[0].possiblePower, 30);
+  assert.equal(r.players[0].chosenPower, 30);
   assert.deepEqual(r.transfers, []);
   assert.deepEqual(summarize(events.slice(2), [1, 0]).gaps, [[0, 1]]);
 });
@@ -160,8 +174,8 @@ test("复盘单列多人残局收入与购置支出，兼容旧批次但拒绝�
   const data = batch(s, crypto.randomUUID(), events);
   assert.ok(validBatch(data));
   const actor = summarize(events, data.humans).players[0];
-  assert.equal(actor.fixedIncome, 400);
-  assert.equal(actor.cashChosen, 500);
+  assert.equal(actor.fixedIncome, 300);
+  assert.equal(actor.cashChosen, 400);
   assert.equal(actor.construction.white[0].spent, 1000);
   assert.equal(actor.construction.grey[0].spent, 0);
   const legacy = { ...data, events: [{ ...events[1], op: "acquire", key: "takeGrey" }] };

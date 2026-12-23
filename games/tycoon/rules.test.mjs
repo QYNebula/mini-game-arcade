@@ -75,16 +75,16 @@ test("高铁先领个人起点再付目的地过路费，飞机跨起点不领",
   next(s);
   assert.equal(s.prompt.op, "income");
   next(s, "cash");
-  assert.equal(p.cash, 1300);
+  assert.equal(p.cash, 1000);
   next(s);
   next(s);
-  assert.equal(p.cash, 1150);
+  assert.equal(p.cash, 850);
   assert.equal(s.prompt, null);
   land(s, 60);
   next(s, "fly:12");
   next(s);
   next(s);
-  assert.equal(p.cash, 900);
+  assert.equal(p.cash, 600);
   assert.equal(s.players[1].cash, 3900);
   assert.equal(s.queue.length, 0);
   assert.equal(s.prompt, null);
@@ -98,8 +98,8 @@ test("刚好抵达起点只领一次，权力可超过 100", () => {
   next(s);
   next(s, "power");
   next(s);
-  assert.equal(s.players[0].power, 130);
-  assert.equal(s.players[0].cash, 4300);
+  assert.equal(s.players[0].power, 120);
+  assert.equal(s.players[0].cash, 4100);
   assert.deepEqual(s.prompt, { op: "buy", who: 0, id: 0 });
   next(s, "skip");
   next(s);
@@ -223,13 +223,13 @@ test("权力收益随平方根增长，灰产同权溢价与非对称增减分�
 test("多人残局固定补贴减半，原生两人不变，额外奖励不变", () => {
   for (const count of [2, 3, 4]) {
     const s = fixture(count);
-    assert.equal(homeReward(s), 800);
+    assert.equal(homeReward(s), 600);
     for (const p of s.players.slice(2)) p.out = true;
     s.queue = [{ op: "income", who: 0, id: 0, bonus: true }];
     next(s);
-    assert.equal(s.players[0].cash, count === 2 ? 4300 : 3900);
+    assert.equal(s.players[0].cash, count === 2 ? 4100 : 3800);
     next(s, "power");
-    assert.equal(s.players[0].power, 40);
+    assert.equal(s.players[0].power, 30);
   }
 });
 test("停业保留免租，免租后直接结束", () => {
@@ -480,10 +480,12 @@ test("各出生点首掷直接落在普通地产的概率均不低于三分之�
       let count = 0;
       for (let a = 1; a <= 6; a++) {
         for (let b = 1; b <= 6; b++) {
-          if (map[(home + a + b) % map.length].kind === "lot") count++;
+          for (let c = 1; c <= 6; c++) {
+            if (map[(home + a + b + c) % map.length].kind === "lot") count++;
+          }
         }
       }
-      assert.ok(count >= 24, n + "人局起点 " + home);
+      assert.ok(count >= 144, n + "人局起点 " + home);
     }
   }
 });
@@ -515,7 +517,7 @@ test("二号过自己的起点先领奖后落地，路过一号起点不发奖",
   next(s);
   assert.deepEqual(s.prompt, { op: "income", who: 1, id: 36, bonus: true });
   next(s, "cash");
-  assert.equal(p.cash, 4800);
+  assert.equal(p.cash, 4500);
   next(s);
   assert.equal(s.prompt.op, "buy");
   assert.equal(s.prompt.id, 37);
@@ -846,13 +848,13 @@ test("起点先领奖再交租或购买，所有起点都与普通收入分开",
   s.queue = [{ op: "walk", who: 0, steps: 2 }];
   next(s);
   next(s);
-  assert.equal(s.players[0].cash, 800);
+  assert.equal(s.players[0].cash, 600);
   next(s, "cash");
   next(s);
   next(s);
   next(s);
   assert.equal(s.prompt.op, "roll");
-  assert.equal(s.players[0].cash, 1180);
+  assert.equal(s.players[0].cash, 880);
   assert.equal(s.players[1].cash, 3620);
   const t = fixture(4);
   t.turn = 1;
@@ -862,7 +864,7 @@ test("起点先领奖再交租或购买，所有起点都与普通收入分开",
   next(t);
   next(t, "power");
   next(t);
-  assert.deepEqual([t.players[1].cash, t.players[1].power], [4300, 40]);
+  assert.deepEqual([t.players[1].cash, t.players[1].power], [4100, 30]);
   assert.equal(t.prompt.op, "buy");
   assert.equal(t.prompt.who, 1);
 });
@@ -870,6 +872,7 @@ test("电脑按现金、资产、权差和座位风格比较收入选项，区�
   const s = fixture(4);
   land(s, 4);
   const p = s.players[0];
+  p.cash = 3200;
   assert.equal(decide(s), "cash");
   s.players[1].power = 90;
   assert.equal(decide(s), "power");

@@ -61,7 +61,7 @@ export function summarize(events, humans, edition = 4) {
     if (!contiguous) gaps.push([expected, e.rev - 1]);
     if (e.roll) {
       actor.rolls++;
-      actor.pips += e.roll[0] + e.roll[1];
+      actor.pips += e.roll.reduce((sum, face) => sum + face, 0);
     }
     if (e.by === "delegate") actor.delegated++;
     if (e.op === "bail" && e.key === "skip") actor.missedTurns++;

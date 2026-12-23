@@ -1,4 +1,4 @@
-import { batch, initial, edition } from "./review.mjs?v=4";
+import { batch, initial, edition } from "./review.mjs?v=5";
 import "../gomoku/online-config.js";
 
 // Separate from the game's save: a failed or delayed upload never blocks a turn.

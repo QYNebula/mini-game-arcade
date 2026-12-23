@@ -35,9 +35,10 @@ function valid(e, n) {
     return false;
   if ("lots" in e && (!Array.isArray(e.lots) || e.lots.length > 53 || !e.lots.every((v) => list(v, 4))))
     return false;
+  // Older local batches may still contain two dice.
+  if ("roll" in e && (!(list(e.roll, 3) || list(e.roll, 2)) || e.roll.some((v) => v < 1 || v > 6))) return false;
   for (const [name, size] of [
     ["order", n],
-    ["roll", 2],
     ["income", 3],
     ["offer", 4],
     ["invest", 3],
@@ -45,7 +46,7 @@ function valid(e, n) {
     ["charge", 6],
   ])
     if (name in e && !list(e[name], size)) return false;
-  if ("fixed" in e && (e.op !== "income" || ![400, 800].includes(e.fixed))) return false;
+  if ("fixed" in e && (e.op !== "income" || ![300, 400, 600, 800].includes(e.fixed))) return false;
   if (
     e.invest &&
     (e.id == null ||

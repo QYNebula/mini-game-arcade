@@ -1,5 +1,5 @@
-import { migrateSave } from "./migrate.mjs?v=1";
-import { observedStep } from "./review.mjs?v=4";
+import { migrateSave } from "./migrate.mjs?v=2";
+import { observedStep } from "./review.mjs?v=5";
 import {
   sharing,
   setSharing,
@@ -8,8 +8,8 @@ import {
   reviewLabel,
   flushReviews,
   releaseBuffer,
-} from "./review-client.mjs?v=4";
-import { network, tabs, lobby, roomMenu } from "./online.mjs?v=14";
+} from "./review-client.mjs?v=5";
+import { network, tabs, lobby, roomMenu } from "./online.mjs?v=15";
 import { timing } from "./timing.mjs?v=6";
 import {
   startCamera,
@@ -20,7 +20,7 @@ import {
   resetCamera,
   focusModels,
   showRegions,
-} from "./camera.mjs?v=14";
+} from "./camera.mjs?v=15";
 import { modelIndex } from "./buildings.mjs?v=6";
 import {
   map,
@@ -43,8 +43,8 @@ import {
   cardCode,
   profiles,
   assetCost,
-} from "./rules.mjs?v=14";
-import { decide } from "./bot.mjs?v=14";
+} from "./rules.mjs?v=15";
+import { decide } from "./bot.mjs?v=15";
 import { icon, seal, marker, terminal, special, colors, districts, house, die } from "./art.mjs?v=2";
 const $ = (id) => document.getElementById(id);
 const key = "tycoon";
@@ -129,6 +129,7 @@ function setup() {
     '<div class="setup-head"><small>本地模式</small><h1>开启新局</h1><div class="dice">' +
     die(5) +
     die(3) +
+    die(4) +
     '</div></div><div class="pad">' +
     tabs() +
     '<div class="row"><b>对局人数</b><span class="caption">含电脑玩家</span></div><div class="segment">' +
@@ -469,7 +470,7 @@ function inspect(t) {
       (state?.players.some((p) => p.home === t.id)
         ? "步行或乘高铁经过、抵达自己的起点时，先领 " +
           homeReward(state) +
-          " 万，再选 500 万或 40 权力，仅领一次。"
+          " 万，再选 400 万或 30 权力，仅领一次。"
         : ""),
     jail: "暂停两回合。下次行动时可支付 100 万保释。",
     good: "抽取一张机会卡，立即生效。",
@@ -754,7 +755,7 @@ function draw() {
     if (seller() != null)
       action += '<p class="caption">点地图上的「卖」降级或卖出，凑够后可继续卖普通产业。</p>';
     if (q.op === "roll")
-      action += '<div class="dice">' + (s.dice.length ? s.dice : [5, 3]).map(die).join("") + "</div>";
+      action += '<div class="dice">' + (s.dice.length ? s.dice : [5, 3, 4]).map(die).join("") + "</div>";
     if (p.human && (!room || room.seat === p.id)) {
       action += choices(s)
         .filter((c) => q.op !== "debt" || !c.key.includes(":"))
@@ -877,7 +878,7 @@ async function animate(fx) {
     const dice = document.querySelector(".action .dice");
     if (dice) {
       for (let j = 0; j < 5; j++) {
-        dice.innerHTML = [(j % 6) + 1, ((j * 3 + 1) % 6) + 1].map(die).join("");
+        dice.innerHTML = [(j % 6) + 1, ((j * 3 + 1) % 6) + 1, 6 - (j % 6)].map(die).join("");
         beep(240 + j * 45, 0.05);
         await wait(time(timing.roll * 0.08));
       }
@@ -1104,11 +1105,11 @@ $("rules").onclick = () =>
   dialog(
     "玩法手册",
     `
-<h3>最后一人获胜</h3>每人从 3,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。两枚骰子相加，两枚骰子点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
+<h3>最后一人获胜</h3>每人从 3,500 万、0 权力出发，顺时针绕行。二人对角，三人等距，四人四角。出生不触发落点。每次掷三枚六面骰子，按总点数前进，点数相同也不加掷。每人依次行动一次为一轮。点格子查详情，点玩家查资产。本地多人在同一设备上轮流操作，每步自动覆盖本机存档。<h3>联机房间</h3>房主选择总人数，好友凭房间号加入，空位可加入电脑。服务器统一结算并自动保存。房间按钮可查看个人续玩密钥或退出，原浏览器输入房间号即可续玩，换设备还需密钥。中途离线暂停，房主可让电脑代打，本人回房即接手。暂离全部玩家时保留未完对局，未开局和已结束的房间空置一天后清理。
 <h3>对局复盘</h3>为分析游戏平衡，记录每局的席位、行动、掷骰、卡牌和资产变化。联机按房间号记录。本地可在开局前关闭分享，离线时暂存，联网后补传。开发者可按复盘号查询，最近一次上传后保留 7 天，不含续玩密钥。<h3>查看地图</h3>极简 2D、2.5D、3D 可随时切换，仅影响本机。极简模式下，地块色条和编号表示业主，填色段数表示等级，斜纹表示灰产。竖屏时棋盘自动转向，行进顺序不变。全图分六市，每市 12 格，金线分界。全图共 47 块普通地产、6 座交通枢纽、6 个收入格、6 个机会格、3 个命运格、3 座监狱和 1 条高速。点城市铭牌查看范围，再点一次或点空白取消。城市牌判定期间自动展示范围，结束后恢复视角。小屏开局自动跟随，拖动平移，双指或滚轮缩放。3D 模式可双指旋转或按住鼠标右键拖动，可用俯仰按钮调节视角。跟随会将当前玩家保持在视野内，手动拖动退出跟随。全图恢复默认视角。<h3>置业和升级</h3>白产、灰产同价，持有期间不能转换。每条边各有一处标星地标，地价 1,000 万。只有落在自家普通产业上才可付费升一级。二、三、四级升级费分别为地价的 50%、80%、120%。现值为地价加历次升级费。买入和升级均不改变权力，权力不限上限。
 <h3>过路费</h3>落在他人地产只结算过路费，不能收购。一级至四级的基础过路费依次为原始地价的 40%、90%、190%、350%。例如 500 万地块，四级累计投入 1,750 万，基础过路费也为 1,750 万。
 <h3>权力与收益</h3>白产倍率为 100% 加业主权力的平方根 × 1.2 个百分点。灰产在相同基础上再加 3 个百分点，业主每领先来客 1 点权力加 0.25 个百分点，每落后 1 点减 0.15 个百分点。灰产最低 50%，两种产业最高 225%。最终金额四舍五入到万。服刑仍收租，灰产停业不消耗免租。点「租金」看本人应付金额，点自家产业看其他玩家各自的过路费。
-<h3>移动与收入</h3>步行或高铁经过、抵达个人旗帜时先领 800 万（三人或四人开局淘汰至两人时改为 400 万，原生双人局不变），再选 500 万或 40 权力，正好抵达自己的起点时，领奖后正常买地、升级或交租。每市一个普通收入格，可选 1,100 万或 45 权力。高速免费再掷一枚骰子。直接传送不领奖。
+<h3>移动与收入</h3>步行或高铁经过、抵达个人旗帜时先领 600 万（三人或四人开局淘汰至两人时改为 300 万，原生双人局不变），再选 400 万或 30 权力，正好抵达自己的起点时，领奖后正常买地、升级或交租。每市一个普通收入格，可选 1,100 万或 45 权力。高速免费再掷一枚骰子。直接传送不领奖。
 <h3>交通资产</h3>高铁站售价 600 万，过路费 150 万，前往下一站。机场售价 800 万，过路费 250 万，可直飞其他机场。交通过路费固定，与权力无关。
 <h3>抵达与出发</h3>步行落在无主站点，购买后可立即使用，放弃购买则停留。自己的站点免费。落在他人站点，即使不出发也要先付过路费，付清后可以出发或停留。出发不再扣钱。乘高铁或飞机抵达他人站点也要付过路费，到站后不得购买或连续乘坐。仅途经不收费。站点不能升级、收购或主动出售，仅在现金不足以偿债时可变卖。
 <h3>交通免租</h3>机会卡直接传送或交换到站点免本次过路费，保留免租待遇。命运卡到站按正常规则处理。一次免租可抵消下一笔普通产业或交通过路费，不抵消卡牌直接罚款。

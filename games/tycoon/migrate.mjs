@@ -1,4 +1,4 @@
-import { step } from "./rules.mjs?v=14";
+import { step } from "./rules.mjs?v=15";
 // Within-city moves keep owned streets, card locations and unfinished actions together.
 const moved = new Map([
   [14, 16],

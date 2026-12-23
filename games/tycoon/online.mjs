@@ -1,7 +1,7 @@
 import "../../js/room-client.js?v=4";
 import "../gomoku/online-config.js";
 import { marker, die } from "./art.mjs?v=2";
-import { profiles, version } from "./rules.mjs?v=14";
+import { profiles, version } from "./rules.mjs?v=15";
 
 const endpoint = globalThis.arcadeRoomEndpoint,
   client = globalThis.arcadeRooms;
@@ -30,7 +30,7 @@ function remember(s, remove = false) {
   } catch {}
 }
 function header(text, title) {
-  return `<div class="setup-head"><small>${text}</small><h1>${title}</h1><div class="dice">${die(5) + die(3)}</div></div>`;
+  return `<div class="setup-head"><small>${text}</small><h1>${title}</h1><div class="dice">${die(5) + die(3) + die(4)}</div></div>`;
 }
 export function tabs(network = false) {
   return (
