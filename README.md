@@ -2,15 +2,16 @@
 
 手机和平板可用的静态网页大厅，提供统一的游戏入口和浏览器本地存档。游戏上线后会出现在游戏库中。
 
+开发交接见 [AGENTS.md](AGENTS.md)。云端外部预览请先读[数据隔离说明](docs/DEVELOPMENT.md)。
 ## 预览
 
 用浏览器打开 `index.html` 可以浏览大厅。测试多个游戏页面之间的存档读写时，从仓库目录启动静态服务器。
 
 ```sh
-python3 -m http.server 8080
+python3 -m http.server 3000 --bind 127.0.0.1
 ```
 
-打开 `http://localhost:8080`。存档以浏览器和站点为单位，同一次测试保持访问地址一致。
+打开 `http://localhost:3000`。存档以浏览器和站点为单位，同一次测试保持访问地址一致。
 
 ## 加入新游戏
 
@@ -28,13 +29,13 @@ python3 -m http.server 8080
 从仓库根目录启动网页和本地房间服务。用两个浏览器窗口或独立浏览器会话测试房间码和重连。
 
 ```sh
-python3 -m http.server 8080
+python3 -m http.server 3000 --bind 127.0.0.1
 ```
 
 ```sh
 cd workers/rooms
 npm ci
-npm run dev -- --var ROOM_ORIGINS:http://localhost:8080,http://127.0.0.1:8080
+npm run dev -- --local --port 8787 --var ROOM_ORIGINS:http://localhost:3000,http://127.0.0.1:3000
 ```
 
 首次发布在目标 Cloudflare 账号授权后，于 `workers/rooms` 运行 `npm run deploy`。将 Worker 的公开地址填入 `games/gomoku/online-config.js`。如变更前端托管地址，同步修改 `wrangler.jsonc` 中的 `ROOM_ORIGINS`。
